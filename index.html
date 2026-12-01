@@ -1,0 +1,2814 @@
+<!DOCTYPE html>
+<html lang="ru" class="dark"><head><base href="https://1697317097-atari-embeds.googleusercontent.com/embeds/928209f300890cc864ba5f6dbbfbf517/inner-frame-minified.html?jsh=m%3B%2F_%2Fscs%2Fabc-static%2F_%2Fjs%2Fk%3Dgapi.lb.ru.ugidtXzoa70.O%2Fd%3D1%2Frs%3DAHpOoo_i-BJ1j_21jC_eCMo7zBFsydVtkg%2Fm%3D__features__" target="_blank">
+      <script>
+        (function() {
+          if (window.__atariInitRender) {
+            window.__atariInitRender(false);
+            return;
+          }
+          var isLiquid = false;
+          var guardsInstalled = false;
+          var LOCAL_DOWNLOAD_URL_RE = /^(?:blob|data):/i;
+          var PROTOCOL_RELATIVE_RE = /^[\/\\]{2}/;
+          var FORBIDDEN_TAG_RE = /^(?:iframe|frame|object|embed)$/i;
+          var XLINK_NS = 'http://www.w3.org/1999/xlink';
+          var origPreventDefault = Event.prototype.preventDefault;
+          var origStopPropagation = Event.prototype.stopPropagation;
+          var origStopImmediatePropagation =
+              Event.prototype.stopImmediatePropagation;
+          var origAddEventListener = EventTarget.prototype.addEventListener;
+          var origRemoveEventListener =
+              EventTarget.prototype.removeEventListener;
+          var origWindowStop = window.stop ? window.stop.bind(window) : null;
+          var origElementRemove = Element.prototype.remove;
+          var origGetAttribute = Element.prototype.getAttribute;
+          var origGetAttributeNS = Element.prototype.getAttributeNS;
+          var origHasAttribute = Element.prototype.hasAttribute;
+          var origHasAttributeNS = Element.prototype.hasAttributeNS;
+          var origSetAttribute = Element.prototype.setAttribute;
+          var origSetAttributeNS = Element.prototype.setAttributeNS;
+          var origSetAttributeNode = Element.prototype.setAttributeNode;
+          var origSetAttributeNodeNS = Element.prototype.setAttributeNodeNS;
+          var origRemoveAttribute = Element.prototype.removeAttribute;
+          var origRemoveAttributeNS = Element.prototype.removeAttributeNS;
+          var origComposedPath = Event.prototype.composedPath;
+          var origCreateElement = Document.prototype.createElement;
+          var origCreateElementNS = Document.prototype.createElementNS;
+          var validatingEvents =
+              typeof WeakSet !== 'undefined' ? new WeakSet() : null;
+          var activeDeferredListeners = null;
+          var inProgrammaticClick = 0;
+
+          function isLinkElement(el) {
+            var tag = el && el.tagName && el.tagName.toLowerCase();
+            return tag === 'a' || tag === 'area';
+          }
+
+          function hasLinkHref(link) {
+            return origHasAttribute.call(link, 'href') ||
+                origHasAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns the href of an HTML or SVG link, which may only have the
+          // legacy xlink:href attribute.
+          function getLinkHref(link) {
+            return origGetAttribute.call(link, 'href') ||
+                origGetAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          function removeLinkHref(link) {
+            origRemoveAttribute.call(link, 'href');
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+          }
+
+          // Returns whether the link downloads a file that the app created,
+          // which doesn't send data to other sites.
+          function isLocalDownloadLink(link, href) {
+            return origHasAttribute.call(link, 'download') &&
+                LOCAL_DOWNLOAD_URL_RE.test(href);
+          }
+
+          function isRefreshValue(val) {
+            return String(val || '').trim().toLowerCase() === 'refresh';
+          }
+
+          function purgeMetaRefresh(root) {
+            if (!root || !root.querySelectorAll) return;
+            var metas = root.querySelectorAll('meta[http-equiv]');
+            for (var i = 0; i < metas.length; i++) {
+              if (isRefreshValue(
+                  origGetAttribute.call(metas[i], 'http-equiv'))) {
+                origElementRemove.call(metas[i]);
+              }
+            }
+            var frames = root.querySelectorAll('iframe, frame, object, embed');
+            for (var j = 0; j < frames.length; j++) {
+              origElementRemove.call(frames[j]);
+            }
+          }
+
+          function getParentOrHost(node) {
+            if (!node) return null;
+            if (node.parentElement) return node.parentElement;
+            var parent = node.parentNode;
+            return parent && parent.host ? parent.host : null;
+          }
+
+          function findLinkFromNode(startNode, requireHref) {
+            var el = startNode;
+            while (el && el !== document) {
+              if (isLinkElement(el) && (!requireHref || hasLinkHref(el))) {
+                return el;
+              }
+              el = getParentOrHost(el);
+            }
+            return null;
+          }
+
+          function findLinkFromEvent(e) {
+            if (origComposedPath) {
+              try {
+                var path = origComposedPath.call(e);
+                for (var i = 0; i < path.length; i++) {
+                  var node = path[i];
+                  if (isLinkElement(node) && hasLinkHref(node)) {
+                    return node;
+                  }
+                }
+              } catch (err) {}
+            }
+            return findLinkFromNode(e.target, true);
+          }
+
+          // Keeps the app from opening popups, navigating its frame, and
+          // adding meta refresh tags. document.open() keeps the window, its
+          // prototypes, and the document, so these are installed once per
+          // frame rather than on every render.
+          function installNavigationGuards() {
+            try {
+              Object.defineProperty(window, 'open', {
+                value: function() {
+                  return null;
+                },
+                writable: false,
+                configurable: false
+              });
+            } catch (err) {
+              window.open = function() {
+                return null;
+              };
+            }
+            if (window.navigation && window.navigation.addEventListener) {
+              origAddEventListener.call(
+                  window.navigation, 'navigate', function(e) {
+                    if (!e.cancelable || e.destination.sameDocument) return;
+                    if (e.downloadRequest !== null &&
+                        LOCAL_DOWNLOAD_URL_RE.test(e.destination.url)) {
+                      return;
+                    }
+                    origPreventDefault.call(e);
+                  }, true);
+            }
+            var iframeWinDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentWindow');
+            if (iframeWinDesc && iframeWinDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentWindow', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            var iframeDocDesc = typeof HTMLIFrameElement !== 'undefined' &&
+                Object.getOwnPropertyDescriptor(
+                    HTMLIFrameElement.prototype, 'contentDocument');
+            if (iframeDocDesc && iframeDocDesc.get) {
+              Object.defineProperty(
+                  HTMLIFrameElement.prototype, 'contentDocument', {
+                    get: function() {
+                      return null;
+                    },
+                    configurable: false,
+                    enumerable: true
+                  });
+            }
+            Document.prototype.createElement = function(tagName, options) {
+              if (FORBIDDEN_TAG_RE.test(String(tagName || ''))) {
+                return origCreateElement.call(this, 'div', options);
+              }
+              return origCreateElement.apply(this, arguments);
+            };
+            if (origCreateElementNS) {
+              Document.prototype.createElementNS = function(ns, qName, opts) {
+                var local = String(qName || '').split(':').pop();
+                if (FORBIDDEN_TAG_RE.test(local)) {
+                  return origCreateElement.call(this, 'div');
+                }
+                return origCreateElementNS.apply(this, arguments);
+              };
+            }
+            var origClick = HTMLElement.prototype.click;
+            HTMLElement.prototype.click = function() {
+              var link = findLinkFromNode(this, true);
+              if (link) {
+                var clickHref = (getLinkHref(link) || '').trim();
+                if (!clickHref.startsWith('#') &&
+                    !isLocalDownloadLink(link, clickHref)) {
+                  return;
+                }
+              }
+              inProgrammaticClick++;
+              try {
+                return origClick.apply(this, arguments);
+              } finally {
+                inProgrammaticClick--;
+              }
+            };
+            function isMetaRefreshAttr(el, name, value) {
+              return el && el.tagName &&
+                  el.tagName.toLowerCase() === 'meta' &&
+                  String(name || '').trim().toLowerCase() === 'http-equiv' &&
+                  isRefreshValue(value);
+            }
+            function validateIfActiveLink(el) {
+              if (!activeDeferredListeners || !isLinkElement(el) ||
+                  !hasLinkHref(el)) {
+                return;
+              }
+              var curHref = (getLinkHref(el) || '').trim();
+              if (!curHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    activeDeferredListeners.event, el, curHref,
+                    activeDeferredListeners.programmatic);
+              }
+            }
+            Element.prototype.setAttribute = function(name, value) {
+              if (isMetaRefreshAttr(this, name, value)) {
+                origElementRemove.call(this);
+                return;
+              }
+              var res = origSetAttribute.apply(this, arguments);
+              if (String(name || '').toLowerCase() === 'href') {
+                validateIfActiveLink(this);
+              }
+              return res;
+            };
+            if (origSetAttributeNS) {
+              Element.prototype.setAttributeNS = function(ns, name, value) {
+                var local = String(name || '');
+                if (local.includes(':')) local = local.split(':').pop();
+                if (isMetaRefreshAttr(this, local, value)) {
+                  origElementRemove.call(this);
+                  return;
+                }
+                var res = origSetAttributeNS.apply(this, arguments);
+                if (local.toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNode) {
+              Element.prototype.setAttributeNode = function(attr) {
+                if (attr && isMetaRefreshAttr(this, attr.name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNode.apply(this, arguments);
+                if (attr && String(attr.name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            if (origSetAttributeNodeNS) {
+              Element.prototype.setAttributeNodeNS = function(attr) {
+                var name = attr && (attr.localName || attr.name);
+                if (attr && isMetaRefreshAttr(this, name, attr.value)) {
+                  origElementRemove.call(this);
+                  return null;
+                }
+                var res = origSetAttributeNodeNS.apply(this, arguments);
+                if (String(name || '').toLowerCase() === 'href') {
+                  validateIfActiveLink(this);
+                }
+                return res;
+              };
+            }
+            function wrapHrefSetter(ctor) {
+              if (!ctor || !ctor.prototype) return;
+              var hrefDesc = Object.getOwnPropertyDescriptor(
+                  ctor.prototype, 'href');
+              if (hrefDesc && hrefDesc.set) {
+                Object.defineProperty(ctor.prototype, 'href', {
+                  get: hrefDesc.get,
+                  set: function(value) {
+                    hrefDesc.set.call(this, value);
+                    validateIfActiveLink(this);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            if (typeof HTMLAnchorElement !== 'undefined') {
+              wrapHrefSetter(HTMLAnchorElement);
+            }
+            if (typeof HTMLAreaElement !== 'undefined') {
+              wrapHrefSetter(HTMLAreaElement);
+            }
+            if (typeof HTMLMetaElement !== 'undefined') {
+              var desc = Object.getOwnPropertyDescriptor(
+                  HTMLMetaElement.prototype, 'httpEquiv');
+              if (desc && desc.set) {
+                Object.defineProperty(HTMLMetaElement.prototype, 'httpEquiv', {
+                  get: desc.get,
+                  set: function(value) {
+                    if (isRefreshValue(value)) {
+                      origElementRemove.call(this);
+                      return;
+                    }
+                    desc.set.call(this, value);
+                  },
+                  configurable: true,
+                  enumerable: true
+                });
+              }
+            }
+            Event.prototype.stopPropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopPropagation.apply(this, arguments);
+            };
+            Event.prototype.stopImmediatePropagation = function() {
+              if (validatingEvents && validatingEvents.has(this)) {
+                return;
+              }
+              return origStopImmediatePropagation.apply(this, arguments);
+            };
+            var cancelBubbleDesc = Object.getOwnPropertyDescriptor(
+                Event.prototype, 'cancelBubble');
+            if (cancelBubbleDesc && cancelBubbleDesc.set) {
+              Object.defineProperty(Event.prototype, 'cancelBubble', {
+                get: cancelBubbleDesc.get,
+                set: function(val) {
+                  if (val && validatingEvents && validatingEvents.has(this)) {
+                    return;
+                  }
+                  cancelBubbleDesc.set.call(this, val);
+                },
+                configurable: true,
+                enumerable: true
+              });
+            }
+            function wrapAddEventListener(origFn) {
+              return function(type, listener, options) {
+                var res = origFn.apply(this, arguments);
+                if (activeDeferredListeners &&
+                    type === activeDeferredListeners.type) {
+                  origRemoveEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                  origAddEventListener.call(
+                      window, activeDeferredListeners.type,
+                      activeDeferredListeners.fn, false);
+                }
+                return res;
+              };
+            }
+            var origWinAdd = window.addEventListener || origAddEventListener;
+            EventTarget.prototype.addEventListener =
+                wrapAddEventListener(origAddEventListener);
+            if (typeof Window !== 'undefined' && Window.prototype) {
+              try {
+                Window.prototype.addEventListener =
+                    wrapAddEventListener(origWinAdd);
+              } catch (err) {}
+            }
+            try {
+              window.addEventListener = wrapAddEventListener(origWinAdd);
+            } catch (err) {}
+            function observeMutations(target) {
+              if (!target || typeof MutationObserver === 'undefined') return;
+              new MutationObserver(function(mutations) {
+                if (activeDeferredListeners) {
+                  for (var i = 0; i < mutations.length; i++) {
+                    var m = mutations[i];
+                    if (m.type === 'attributes' &&
+                        isLinkElement(m.target) &&
+                        hasLinkHref(m.target)) {
+                      var mHref = (getLinkHref(m.target) || '').trim();
+                      if (!mHref.startsWith('#')) {
+                        handleLiquidExternalLink(
+                            activeDeferredListeners.event, m.target, mHref,
+                            activeDeferredListeners.programmatic);
+                      }
+                    }
+                  }
+                }
+                purgeMetaRefresh(target);
+              }).observe(target, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['http-equiv', 'href']
+              });
+            }
+            observeMutations(document);
+            if (Element.prototype.attachShadow) {
+              var origAttachShadow = Element.prototype.attachShadow;
+              Element.prototype.attachShadow = function() {
+                var sr = origAttachShadow.apply(this, arguments);
+                observeMutations(sr);
+                return sr;
+              };
+            }
+          }
+
+          // Returns the URL of an absolute or protocol-relative href, or null.
+          function parseAbsoluteUrl(href) {
+            var candidate =
+                PROTOCOL_RELATIVE_RE.test(href) ? 'https:' + href : href;
+            try {
+              return new URL(candidate);
+            } catch (err) {
+              return null;
+            }
+          }
+
+          // Opens the link in a new tab through the Google redirector, which
+          // warns users before they leave for another site.
+          function routeThroughRedirector(link, url) {
+            var redirectUrl = url.href;
+            if (url.origin !== 'https://www.google.com' ||
+                url.pathname !== '/url' ||
+                !url.searchParams.has('q')) {
+              redirectUrl = 'https://www.google.com/url?q=' +
+                  encodeURIComponent(url.href);
+            }
+            origSetAttribute.call(link, 'href', redirectUrl);
+            origRemoveAttributeNS.call(link, XLINK_NS, 'href');
+            origSetAttribute.call(link, 'target', '_blank');
+            origSetAttribute.call(link, 'rel', 'noopener noreferrer');
+          }
+
+          // Lets Liquid App links open web pages only through the redirector,
+          // and blocks links with other protocols, such as javascript:.
+          // Context menu events rewrite or remove the link attribute so that
+          // "Open link in new tab" also goes through the redirector or is
+          // disabled.
+          function handleLiquidExternalLink(e, link, href, programmatic) {
+            if (isLocalDownloadLink(link, href)) return;
+            if (programmatic || inProgrammaticClick > 0) {
+              removeLinkHref(link);
+              origPreventDefault.call(e);
+              origStopPropagation.call(e);
+              return;
+            }
+            var url = parseAbsoluteUrl(href);
+            var protocol = url ? url.protocol : '';
+            if (protocol === 'http:' || protocol === 'https:') {
+              routeThroughRedirector(link, url);
+            } else if (protocol !== 'mailto:' && protocol !== 'tel:') {
+              if (e.type === 'contextmenu') {
+                removeLinkHref(link);
+              } else {
+                origPreventDefault.call(e);
+                origStopPropagation.call(e);
+              }
+            }
+          }
+
+          function validateLiquidLinkAfterBubble(e, anchor, programmatic) {
+            if (validatingEvents) {
+              validatingEvents.add(e);
+            }
+            var state = {
+              type: e.type,
+              fn: onBubble,
+              event: e,
+              programmatic: programmatic
+            };
+            activeDeferredListeners = state;
+            function checkTarget(ev) {
+              var targetLink = anchor || findLinkFromEvent(ev);
+              if (!targetLink || !hasLinkHref(targetLink)) return;
+              var latestHref = (getLinkHref(targetLink) || '').trim();
+              if (!latestHref.startsWith('#')) {
+                handleLiquidExternalLink(
+                    ev, targetLink, latestHref, programmatic);
+              }
+            }
+            Promise.resolve().then(function() {
+              checkTarget(e);
+              if (activeDeferredListeners === state) {
+                activeDeferredListeners = null;
+              }
+            });
+            function onBubble(ev) {
+              origRemoveEventListener.call(window, ev.type, onBubble, false);
+              checkTarget(ev);
+            }
+            origAddEventListener.call(window, e.type, onBubble, false);
+          }
+
+          function handleLinkClick(e) {
+            var programmatic = inProgrammaticClick > 0;
+            // Find the nearest ancestor link (handles nested icons, spans,
+            // svgs, and shadow DOM).
+            var anchor = findLinkFromEvent(e);
+            if (!anchor) {
+              if (isLiquid) {
+                validateLiquidLinkAfterBubble(e, null, programmatic);
+              }
+              return;
+            }
+
+            if (isLiquid) {
+              validateLiquidLinkAfterBubble(e, anchor, programmatic);
+            }
+            var href = (getLinkHref(anchor) || '').trim();
+            if (!href.startsWith('#')) {
+              if (isLiquid) {
+                handleLiquidExternalLink(e, anchor, href, programmatic);
+              }
+              return;
+            }
+            if (e.type === 'contextmenu') return;
+
+            // Prevent default <base target="_blank"> navigation to a new blank tab.
+            origPreventDefault.call(e);
+            if (!isLiquid) {
+              origStopPropagation.call(e);
+            }
+
+            // Handle empty anchor or top anchor.
+            if (href === '#' || href === '#top') {
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
+
+            // Resolve target element by id, falling back to legacy name attribute.
+            var targetId = href.slice(1);
+            try {
+              targetId = decodeURIComponent(targetId);
+            } catch (err) {}
+
+            var targetEl = document.getElementById(targetId);
+            if (!targetEl) {
+              try {
+                var escaped = window.CSS && CSS.escape ? CSS.escape(targetId) : targetId.replace(/["\\]/g, '\\$&');
+                targetEl = document.querySelector('[name="' + escaped + '"]');
+              } catch (err) {}
+            }
+
+            // Smoothly scroll to the target within the embed and update URL hash history.
+            if (targetEl) {
+              targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              if (window.history && window.history.pushState) {
+                window.history.pushState(null, '', href);
+              }
+            }
+          }
+
+          function initRender(nextIsLiquid) {
+            isLiquid = isLiquid || !!nextIsLiquid;
+            if (isLiquid) {
+              if (!guardsInstalled) {
+                guardsInstalled = true;
+                installNavigationGuards();
+              } else {
+                try {
+                  window.addEventListener =
+                      EventTarget.prototype.addEventListener;
+                } catch (err) {}
+              }
+              // document.open() removes the window's listeners, so this is
+              // added on every render.
+              origAddEventListener.call(window, 'beforeunload', function(e) {
+                origPreventDefault.call(e);
+                if (origWindowStop) {
+                  origWindowStop();
+                }
+              }, true);
+              purgeMetaRefresh(document);
+            }
+            // Listen during capturing phase to preempt <base target="_blank">.
+            origAddEventListener.call(
+                document, 'click', handleLinkClick, true);
+            if (isLiquid) {
+              origAddEventListener.call(
+                  document, 'auxclick', handleLinkClick, true);
+              origAddEventListener.call(
+                  document, 'contextmenu', handleLinkClick, true);
+            }
+          }
+
+          try {
+            Object.defineProperty(window, '__atariInitRender', {
+              value: initRender,
+              writable: false,
+              configurable: false
+            });
+          } catch (err) {
+            window.__atariInitRender = initRender;
+          }
+          initRender(false);
+        })();
+      </script>
+    
+
+
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>FOOTBALL LEGENDS: Угадай футболиста</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&amp;display=swap" rel="stylesheet">
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] },
+          animation: { 'fade-up': 'fadeUp 0.16s ease-out forwards' },
+          keyframes: {
+            fadeUp: {
+              '0%': { opacity: '0', transform: 'translateY(6px)' },
+              '100%': { opacity: '1', transform: 'translateY(0)' }
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #080d19;
+      background-image:
+        radial-gradient(circle at 15% 0%, rgba(16, 185, 129, 0.14), transparent 45%),
+        radial-gradient(circle at 85% 5%, rgba(56, 189, 248, 0.10), transparent 40%),
+        linear-gradient(180deg, #080d19 0%, #0f172a 100%);
+      color: #f8fafc;
+      min-height: 100vh;
+    }
+    .glass-panel {
+      background: rgba(15, 23, 42, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.7); }
+    ::-webkit-scrollbar-thumb { background: rgba(71, 85, 105, 0.85); border-radius: 9999px; }
+
+    /* Opaque dropdown with highest stacking priority */
+    .search-stack-root {
+      position: relative !important;
+      z-index: 99998 !important;
+      isolation: isolate;
+    }
+    .opaque-dropdown-menu {
+      position: absolute !important;
+      z-index: 99999 !important;
+      background-color: #0b1221 !important;
+      opacity: 1 !important;
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
+      border: 1px solid #334155 !important;
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.96) !important;
+    }
+    .opaque-dropdown-menu > button,
+    .opaque-dropdown-menu > div {
+      background-color: #0b1221 !important;
+      border-bottom: 1px solid #1e293b !important;
+    }
+    .opaque-dropdown-menu > button:hover,
+    .opaque-dropdown-menu > button:active {
+      background-color: #162033 !important;
+    }
+    .below-search-layer {
+      position: relative !important;
+      z-index: 1 !important;
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Inter, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.pointer-events-none{pointer-events:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.inset-0{inset:0px}.left-0{left:0px}.left-3\.5{left:0.875rem}.left-4{left:1rem}.right-0{right:0px}.right-3{right:0.75rem}.right-4{right:1rem}.top-1\/2{top:50%}.top-4{top:1rem}.z-\[100000\]{z-index:100000}.mx-auto{margin-left:auto;margin-right:auto}.my-auto{margin-top:auto;margin-bottom:auto}.mb-1{margin-bottom:0.25rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-7{margin-bottom:1.75rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-4{margin-top:1rem}.mt-5{margin-top:1.25rem}.mt-6{margin-top:1.5rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-11{height:2.75rem}.h-20{height:5rem}.h-3{height:0.75rem}.h-8{height:2rem}.h-9{height:2.25rem}.max-h-72{max-height:18rem}.max-h-80{max-height:20rem}.max-h-\[88vh\]{max-height:88vh}.min-h-screen{min-height:100vh}.w-11{width:2.75rem}.w-20{width:5rem}.w-3{width:0.75rem}.w-8{width:2rem}.w-9{width:2.25rem}.w-\[11\%\]{width:11%}.w-\[12\%\]{width:12%}.w-\[18\%\]{width:18%}.w-\[28\%\]{width:28%}.w-\[8\%\]{width:8%}.w-full{width:100%}.min-w-0{min-width:0px}.min-w-\[260px\]{min-width:260px}.min-w-\[980px\]{min-width:980px}.max-w-5xl{max-width:64rem}.max-w-7xl{max-width:80rem}.max-w-\[340px\]{max-width:340px}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.border-collapse{border-collapse:collapse}.-translate-y-1\/2{--tw-translate-y:-50%;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}@keyframes fadeUp{0%{opacity:0;transform:translateY(6px)}100%{opacity:1;transform:translateY(0)}}.animate-fade-up{animation:fadeUp 0.16s ease-out forwards}.select-all{-webkit-user-select:all;user-select:all}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-800\/60 > :not([hidden]) ~ :not([hidden]){border-color:rgb(30 41 59 / 0.6)}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-t{border-top-width:1px}.border-amber-500\/30{border-color:rgb(245 158 11 / 0.3)}.border-amber-500\/35{border-color:rgb(245 158 11 / 0.35)}.border-emerald-500\/20{border-color:rgb(16 185 129 / 0.2)}.border-emerald-500\/30{border-color:rgb(16 185 129 / 0.3)}.border-emerald-500\/35{border-color:rgb(16 185 129 / 0.35)}.border-emerald-500\/40{border-color:rgb(16 185 129 / 0.4)}.border-rose-500\/30{border-color:rgb(244 63 94 / 0.3)}.border-sky-500\/35{border-color:rgb(14 165 233 / 0.35)}.border-sky-500\/40{border-color:rgb(14 165 233 / 0.4)}.border-slate-700{--tw-border-opacity:1;border-color:rgb(51 65 85 / var(--tw-border-opacity, 1))}.border-slate-700\/70{border-color:rgb(51 65 85 / 0.7)}.border-slate-700\/80{border-color:rgb(51 65 85 / 0.8)}.border-slate-700\/90{border-color:rgb(51 65 85 / 0.9)}.border-slate-800{--tw-border-opacity:1;border-color:rgb(30 41 59 / var(--tw-border-opacity, 1))}.bg-\[\#0b1221\]{--tw-bg-opacity:1;background-color:rgb(11 18 33 / var(--tw-bg-opacity, 1))}.bg-amber-500{--tw-bg-opacity:1;background-color:rgb(245 158 11 / var(--tw-bg-opacity, 1))}.bg-amber-500\/10{background-color:rgb(245 158 11 / 0.1)}.bg-amber-500\/15{background-color:rgb(245 158 11 / 0.15)}.bg-black\/80{background-color:rgb(0 0 0 / 0.8)}.bg-emerald-500{--tw-bg-opacity:1;background-color:rgb(16 185 129 / var(--tw-bg-opacity, 1))}.bg-emerald-500\/10{background-color:rgb(16 185 129 / 0.1)}.bg-emerald-500\/15{background-color:rgb(16 185 129 / 0.15)}.bg-emerald-500\/20{background-color:rgb(16 185 129 / 0.2)}.bg-rose-500\/15{background-color:rgb(244 63 94 / 0.15)}.bg-sky-500{--tw-bg-opacity:1;background-color:rgb(14 165 233 / var(--tw-bg-opacity, 1))}.bg-sky-500\/15{background-color:rgb(14 165 233 / 0.15)}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-slate-800{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.bg-slate-800\/80{background-color:rgb(30 41 59 / 0.8)}.bg-slate-800\/85{background-color:rgb(30 41 59 / 0.85)}.bg-slate-800\/90{background-color:rgb(30 41 59 / 0.9)}.bg-slate-900{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.bg-slate-900\/60{background-color:rgb(15 23 42 / 0.6)}.bg-slate-900\/90{background-color:rgb(15 23 42 / 0.9)}.bg-slate-950{--tw-bg-opacity:1;background-color:rgb(2 6 23 / var(--tw-bg-opacity, 1))}.bg-slate-950\/75{background-color:rgb(2 6 23 / 0.75)}.bg-slate-950\/85{background-color:rgb(2 6 23 / 0.85)}.bg-slate-950\/90{background-color:rgb(2 6 23 / 0.9)}.bg-gradient-to-br{background-image:linear-gradient(to bottom right, var(--tw-gradient-stops))}.from-emerald-500{--tw-gradient-from:#10b981 var(--tw-gradient-from-position);--tw-gradient-to:rgb(16 185 129 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-teal-700{--tw-gradient-to:#0f766e var(--tw-gradient-to-position)}.p-1{padding:0.25rem}.p-1\.5{padding:0.375rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-1{padding-left:0.25rem;padding-right:0.25rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-2{padding-left:0.5rem;padding-right:0.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-12{padding-top:3rem;padding-bottom:3rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.pl-11{padding-left:2.75rem}.pr-10{padding-right:2.5rem}.pr-28{padding-right:7rem}.pt-2{padding-top:0.5rem}.pt-2\.5{padding-top:0.625rem}.text-left{text-align:left}.text-center{text-align:center}.font-mono{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-\[11px\]{font-size:11px}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-black{font-weight:900}.font-bold{font-weight:700}.font-extrabold{font-weight:800}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-amber-200{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.text-amber-300{--tw-text-opacity:1;color:rgb(252 211 77 / var(--tw-text-opacity, 1))}.text-emerald-300{--tw-text-opacity:1;color:rgb(110 231 183 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-rose-300{--tw-text-opacity:1;color:rgb(253 164 175 / var(--tw-text-opacity, 1))}.text-sky-200{--tw-text-opacity:1;color:rgb(186 230 253 / var(--tw-text-opacity, 1))}.text-sky-300{--tw-text-opacity:1;color:rgb(125 211 252 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-950{--tw-text-opacity:1;color:rgb(2 6 23 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.underline-offset-4{text-underline-offset:4px}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.placeholder-slate-400::placeholder{--tw-placeholder-opacity:1;color:rgb(148 163 184 / var(--tw-placeholder-opacity, 1))}.placeholder-slate-500::placeholder{--tw-placeholder-opacity:1;color:rgb(100 116 139 / var(--tw-placeholder-opacity, 1))}.opacity-85{opacity:0.85}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-black\/45{--tw-shadow-color:rgb(0 0 0 / 0.45);--tw-shadow:var(--tw-shadow-colored)}.shadow-emerald-500\/20{--tw-shadow-color:rgb(16 185 129 / 0.2);--tw-shadow:var(--tw-shadow-colored)}.shadow-emerald-500\/25{--tw-shadow-color:rgb(16 185 129 / 0.25);--tw-shadow:var(--tw-shadow-colored)}.outline-none{outline:2px solid transparent;outline-offset:2px}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.selection\:bg-emerald-500\/30 *::selection{background-color:rgb(16 185 129 / 0.3)}.selection\:text-emerald-200 *::selection{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}.selection\:bg-emerald-500\/30::selection{background-color:rgb(16 185 129 / 0.3)}.selection\:text-emerald-200::selection{--tw-text-opacity:1;color:rgb(167 243 208 / var(--tw-text-opacity, 1))}.hover\:bg-amber-400:hover{--tw-bg-opacity:1;background-color:rgb(251 191 36 / var(--tw-bg-opacity, 1))}.hover\:bg-amber-500\/25:hover{background-color:rgb(245 158 11 / 0.25)}.hover\:bg-emerald-400:hover{--tw-bg-opacity:1;background-color:rgb(52 211 153 / var(--tw-bg-opacity, 1))}.hover\:bg-emerald-500\/30:hover{background-color:rgb(16 185 129 / 0.3)}.hover\:bg-rose-500\/25:hover{background-color:rgb(244 63 94 / 0.25)}.hover\:bg-sky-400:hover{--tw-bg-opacity:1;background-color:rgb(56 189 248 / var(--tw-bg-opacity, 1))}.hover\:bg-sky-500\/25:hover{background-color:rgb(14 165 233 / 0.25)}.hover\:bg-slate-700:hover{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-700\/90:hover{background-color:rgb(51 65 85 / 0.9)}.hover\:text-amber-200:hover{--tw-text-opacity:1;color:rgb(253 230 138 / var(--tw-text-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.focus\:border-emerald-500:focus{--tw-border-opacity:1;border-color:rgb(16 185 129 / var(--tw-border-opacity, 1))}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-4:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(4px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-emerald-500\/15:focus{--tw-ring-color:rgb(16 185 129 / 0.15)}.focus\:ring-emerald-500\/20:focus{--tw-ring-color:rgb(16 185 129 / 0.2)}.disabled\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\:bg-slate-800:disabled{--tw-bg-opacity:1;background-color:rgb(30 41 59 / var(--tw-bg-opacity, 1))}.disabled\:bg-slate-900:disabled{--tw-bg-opacity:1;background-color:rgb(15 23 42 / var(--tw-bg-opacity, 1))}.disabled\:text-slate-500:disabled{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.disabled\:text-slate-600:disabled{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}@media (min-width: 640px){.sm\:w-auto{width:auto}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:items-center{align-items:center}.sm\:gap-2{gap:0.5rem}.sm\:gap-4{gap:1rem}.sm\:p-10{padding:2.5rem}.sm\:p-4{padding:1rem}.sm\:p-5{padding:1.25rem}.sm\:p-6{padding:1.5rem}.sm\:p-8{padding:2rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:py-6{padding-top:1.5rem;padding-bottom:1.5rem}.sm\:text-2xl{font-size:1.5rem;line-height:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-5xl{font-size:3rem;line-height:1}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}.sm\:text-xs{font-size:0.75rem;line-height:1rem}}@media (min-width: 768px){.md\:inline{display:inline}.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.lg\:flex-row{flex-direction:row}.lg\:items-center{align-items:center}.lg\:justify-end{justify-content:flex-end}}@media (min-width: 1280px){.xl\:flex{display:flex}.xl\:hidden{display:none}.xl\:flex-row{flex-direction:row}.xl\:items-center{align-items:center}.xl\:justify-between{justify-content:space-between}}</style></head>
+<body class="antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast уведомления -->
+  <div id="toast-container" class="fixed top-4 right-4 z-[100000] flex flex-col gap-2 pointer-events-none max-w-sm"></div>
+
+  <div class="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 flex flex-col min-h-screen">
+
+    <!-- ШАПКА -->
+    <header class="glass-panel rounded-2xl p-4 sm:p-5 mb-5 shadow-2xl shadow-black/45">
+      <div class="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
+        <div class="flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-emerald-500 to-teal-700 flex items-center justify-center shadow-lg shadow-emerald-500/20 shrink-0 text-white font-black text-xl">
+              ⚽
+            </div>
+            <div>
+              <div class="flex items-center gap-2 flex-wrap">
+                <h1 class="text-lg sm:text-xl font-black tracking-tight text-white">
+                  FOOTBALL <span class="text-emerald-400">LEGENDS</span>: Угадай футболиста
+                </h1>
+                <span class="text-[11px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                  ● <span id="db-count-badge">506</span> игроков
+                </span>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-400">
+                От Пеле и Марадоны до Кобеля и Ямаля • Локальная база + Wikidata API
+              </p>
+            </div>
+          </div>
+
+          <!-- Мобильные кнопки -->
+          <div class="flex xl:hidden items-center gap-1.5">
+            <button onclick="openCodeModal()" class="px-2.5 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-xs font-bold transition">
+              🔑 Код
+            </button>
+            <button onclick="openDatabaseModal()" class="px-2.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-700/80 text-xs font-semibold transition">
+              📋 <strong id="db-count-mobile" class="text-emerald-400">506</strong>
+            </button>
+          </div>
+        </div>
+
+        <!-- Навигация -->
+        <div class="flex flex-wrap items-center gap-2">
+          <div class="grid grid-cols-2 p-1 rounded-xl bg-slate-950/85 border border-slate-800 w-full sm:w-auto">
+            <button id="tab-solo" onclick="switchMode('solo')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-emerald-500 text-slate-950 shadow-md">
+              ⚽ Одиночная игра
+            </button>
+            <button id="tab-friend" onclick="switchMode('friend')" class="px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white">
+              🤝 Загадать другу
+            </button>
+          </div>
+
+          <button onclick="openCodeModal()" class="hidden xl:flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-xs font-bold transition">
+            🔑 Код
+          </button>
+
+          <button onclick="openDatabaseModal()" class="hidden xl:flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-800/85 hover:bg-slate-700/90 text-slate-200 border border-slate-700/80 text-xs font-semibold transition">
+            📋 База (<strong id="db-count-desktop" class="text-emerald-400">506</strong>)
+          </button>
+
+          <button onclick="downloadStandaloneSite()" class="w-full sm:w-auto flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-sky-500/15 hover:bg-sky-500/25 text-sky-300 border border-sky-500/35 text-xs font-bold transition">
+            ⬇ Скачать сайт (index.html)
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===================================================================== -->
+    <!-- СЕКЦИЯ РЕЖИМА «ЗАГАДАТЬ ДРУГУ»                                        -->
+    <!-- ===================================================================== -->
+    <section id="friend-setup-section" class="hidden flex-1 flex flex-col items-center justify-center py-3">
+      <div id="friend-step-select" class="glass-panel rounded-2xl p-5 sm:p-8 max-w-xl w-full shadow-2xl animate-fade-up">
+        <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-semibold">
+            📱 1 устройство (Pass &amp; Play) или Прямая ссылка
+          </span>
+          <button onclick="openCodeModal()" class="text-xs font-bold text-amber-300 hover:text-amber-200 underline underline-offset-4">
+            🔑 Ввести код от друга
+          </button>
+        </div>
+
+        <h2 class="text-2xl sm:text-3xl font-black text-white mb-2">Загадай футболиста другу</h2>
+        <p class="text-sm text-slate-300 mb-5 leading-relaxed">
+          Введи фамилию (RU или EN) или клуб. Карьера автоматически сверяется с Wikidata <code class="text-emerald-300">P54</code>, а не-футболисты отсеиваются.
+        </p>
+
+        <div class="relative mb-4 search-stack-root">
+          <label class="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Поиск футболиста</label>
+          <div class="relative">
+            <input id="friend-search-input" type="text" autocomplete="off" placeholder="Напр.: Гарначо, Ибрагимович, Филлипс, Каррик, Пеле..." class="w-full pl-11 pr-10 py-3.5 rounded-xl bg-[#0b1221] border border-slate-700 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 text-white placeholder-slate-500 text-sm sm:text-base outline-none transition">
+            <span class="text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2">🔍</span>
+            <button id="friend-clear-btn" onclick="clearFriendSelection()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white p-1.5">✕</button>
+          </div>
+          <div id="friend-dropdown" class="hidden opaque-dropdown-menu left-0 right-0 mt-2 max-h-72 overflow-y-auto rounded-xl"></div>
+        </div>
+
+        <!-- Превью выбранного игрока -->
+        <div id="friend-selected-preview" class="hidden mb-5 p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/35">
+          <div class="flex items-center justify-between gap-3">
+            <div class="flex items-center gap-3 min-w-0">
+              <span id="friend-preview-flag" class="text-3xl shrink-0">🇦🇷</span>
+              <div class="min-w-0">
+                <div id="friend-preview-name" class="font-bold text-white text-base truncate">Алехандро Гарначо</div>
+                <div id="friend-preview-meta" class="text-xs text-emerald-300 truncate">Alejandro Garnacho • Аргентина • НАП • 2004 г.р.</div>
+              </div>
+            </div>
+            <span id="friend-sync-badge" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-emerald-500/20 text-emerald-300 shrink-0">Выбран</span>
+          </div>
+          <div id="friend-preview-clubs" class="text-[11px] text-slate-300 mt-2 pt-2 border-t border-emerald-500/20 leading-relaxed"></div>
+        </div>
+
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <button id="friend-confirm-btn" onclick="lockFriendPlayer()" disabled="" class="flex-1 py-3.5 px-5 rounded-xl font-bold text-sm sm:text-base transition flex items-center justify-center gap-2 bg-emerald-500 hover:bg-emerald-400 disabled:bg-slate-800 disabled:text-slate-500 disabled:cursor-not-allowed text-slate-950 shadow-lg shadow-emerald-500/20">
+            🔒 Загадать игрока и скрыть экран
+          </button>
+          <button id="friend-share-btn" onclick="generateFriendSharePackage()" disabled="" class="py-3.5 px-4 rounded-xl font-bold text-xs sm:text-sm transition flex items-center justify-center gap-1.5 bg-slate-800 hover:bg-slate-700 disabled:bg-slate-900 disabled:text-slate-600 disabled:cursor-not-allowed text-sky-300 border border-slate-700">
+            🔗 Ссылка / Код
+          </button>
+        </div>
+
+        <!-- Прямая ссылка и короткий код -->
+        <div id="share-package-box" class="hidden mt-4 p-4 rounded-xl bg-slate-950/90 border border-sky-500/40 space-y-3 animate-fade-up">
+          <div>
+            <div class="text-xs font-bold text-sky-300 mb-1">🔗 Прямая ссылка для друга (сразу запускает раунд):</div>
+            <div class="flex gap-2">
+              <input id="share-url-input" type="text" readonly="" class="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-sky-200 select-all outline-none">
+              <button onclick="copyTextFromInput('share-url-input', 'Прямая ссылка скопирована!')" class="px-3.5 py-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-extrabold text-xs transition shrink-0">Копировать</button>
+            </div>
+          </div>
+          <div class="pt-2.5 border-t border-slate-800">
+            <div class="text-xs font-bold text-amber-300 mb-1">🔑 Код вызова:</div>
+            <div class="flex gap-2">
+              <input id="share-code-input" type="text" readonly="" class="flex-1 px-3 py-2 rounded-lg bg-slate-900 border border-slate-700 text-xs font-mono text-emerald-300 select-all outline-none">
+              <button onclick="copyTextFromInput('share-code-input', 'Код вызова скопирован!')" class="px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition shrink-0">Копировать</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Экран-ширма (Pass & Play) -->
+      <div id="friend-step-shield" class="hidden glass-panel rounded-2xl p-6 sm:p-10 max-w-lg w-full text-center shadow-2xl border-emerald-500/30 animate-fade-up">
+        <div class="w-20 h-20 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center mx-auto mb-5 text-4xl">📱</div>
+        <h2 class="text-2xl sm:text-3xl font-black text-white mb-3">Игрок загадан! Передайте устройство другу</h2>
+        <p class="text-slate-300 text-sm sm:text-base mb-7 leading-relaxed">
+          У второго игрока есть <strong class="text-emerald-400">10 попыток</strong>, чтобы вычислить футболиста по стране, позиции, году рождения, эпохе, клубам и лиге.
+        </p>
+        <div class="flex flex-col sm:flex-row gap-3">
+          <button onclick="startFriendGuessing()" class="flex-1 py-4 px-6 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base shadow-lg shadow-emerald-500/25 transition">
+            🚀 Начать угадывать
+          </button>
+          <button onclick="backToFriendSelect()" class="py-3.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold transition">
+            Изменить игрока
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- ОСНОВНОЕ ИГРОВОЕ ПОЛЕ                                                 -->
+    <!-- ===================================================================== -->
+    <main id="game-board-section" class="flex-1 flex flex-col">
+
+      <!-- Панель настроек раунда -->
+      <div class="glass-panel rounded-2xl p-3.5 sm:p-4 mb-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div id="solo-controls" class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <span class="text-xs font-semibold text-slate-400 mr-1">Эпоха:</span>
+          <button onclick="setEraFilter('all')" data-era="all" class="era-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition">Все эпохи</button>
+          <button onclick="setEraFilter('retro')" data-era="retro" class="era-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700/70 transition">До 2000</button>
+          <button onclick="setEraFilter('2000s')" data-era="2000s" class="era-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700/70 transition">2000-е</button>
+          <button onclick="setEraFilter('modern')" data-era="modern" class="era-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700/70 transition">2010-е и современные</button>
+        </div>
+
+        <div id="friend-active-badge" class="hidden flex flex-wrap items-center gap-2">
+          <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold">
+            🤝 Загаданный другом футболист
+          </span>
+          <button onclick="backToFriendSelect()" class="text-xs text-slate-400 hover:text-white underline px-2 py-1">Загадать нового</button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between lg:justify-end gap-2">
+          <div class="px-3 py-1.5 rounded-xl bg-slate-900/90 border border-slate-800 text-xs sm:text-sm font-bold text-slate-200">
+            Попытки: <span id="attempts-counter" class="text-emerald-400">0</span> / 10
+          </div>
+          <button id="hint-btn" onclick="useHint()" class="px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 text-xs font-bold border border-amber-500/30 transition">
+            💡 Подсказка
+          </button>
+          <button id="new-game-btn" onclick="startNewSoloGame()" class="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold border border-slate-700 transition">
+            ↻ Новый игрок
+          </button>
+          <button id="give-up-btn" onclick="giveUpGame()" class="px-3 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 text-xs font-bold border border-rose-500/30 transition">
+            🏳 Сдаться
+          </button>
+        </div>
+      </div>
+
+      <!-- Баннер подсказки -->
+      <div id="hint-banner" class="hidden mb-4 px-4 py-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs sm:text-sm flex items-center gap-2.5 animate-fade-up">
+        <span class="text-lg">💡</span>
+        <span id="hint-text"></span>
+      </div>
+
+      <!-- Баннер финала раунда -->
+      <div id="result-banner" class="hidden mb-4 rounded-2xl p-5 sm:p-6 border shadow-2xl animate-fade-up">
+        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div class="flex items-start sm:items-center gap-4">
+            <div id="result-emoji" class="text-4xl sm:text-5xl">🏆</div>
+            <div>
+              <div id="result-title" class="text-lg sm:text-2xl font-black text-white">Вы угадали!</div>
+              <p id="result-subtitle" class="text-sm text-slate-200 mt-0.5"></p>
+              <div id="result-clubs" class="text-xs text-slate-300 mt-2"></div>
+            </div>
+          </div>
+          <button id="result-primary-action" onclick="handleResultPrimaryAction()" class="w-full sm:w-auto px-5 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm shadow-lg transition">
+            Играть ещё
+          </button>
+        </div>
+      </div>
+
+      <!-- Поле поиска игрока для попытки -->
+      <div id="guess-input-wrapper" class="relative mb-4 search-stack-root">
+        <div class="relative">
+          <input id="guess-search-input" type="text" autocomplete="off" placeholder="Введите фамилию игрока или клуб (напр. Ибрагимович, Гарначо, Филлипс, Пеле)..." class="w-full pl-11 pr-28 py-4 rounded-2xl bg-[#0b1221] border-2 border-slate-700/90 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-500/15 text-white placeholder-slate-400 text-sm sm:text-base font-medium shadow-xl outline-none transition">
+          <span class="text-emerald-400 absolute left-4 top-1/2 -translate-y-1/2">🔍</span>
+          <button type="button" onclick="openQuickAddModal(document.getElementById('guess-search-input').value)" class="text-[11px] font-bold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700/80 absolute right-3 top-1/2 -translate-y-1/2 transition">
+            + Добавить
+          </button>
+        </div>
+        <div id="guess-dropdown" class="hidden opaque-dropdown-menu left-0 right-0 mt-2 max-h-80 overflow-y-auto rounded-2xl"></div>
+      </div>
+
+      <!-- Легенда цветов -->
+      <div class="below-search-layer flex flex-wrap items-center justify-between gap-2 mb-3 px-1 text-[11px] sm:text-xs text-slate-400">
+        <div class="flex flex-wrap items-center gap-3 sm:gap-4">
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-emerald-500 inline-block"></span> Точное совпадение</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-amber-500 inline-block"></span> Близко (Континент / ±3 года / Общий клуб / Соседняя эпоха)</span>
+          <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-slate-700 inline-block"></span> Не совпало</span>
+        </div>
+        <span class="hidden md:inline text-slate-500">↑ моложе (родился позже) • ↓ старше (родился раньше)</span>
+      </div>
+
+      <!-- Таблица попыток -->
+      <div class="below-search-layer glass-panel rounded-2xl overflow-hidden shadow-2xl flex-1 flex flex-col">
+        <div class="overflow-x-auto">
+          <table class="w-full min-w-[980px] border-collapse text-left">
+            <thead>
+              <tr class="bg-slate-950/75 border-b border-slate-800 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                <th class="py-3.5 px-3.5 w-[18%]">Футболист</th>
+                <th class="py-3.5 px-2.5 text-center w-[12%]">Гражданство</th>
+                <th class="py-3.5 px-2.5 text-center w-[8%]">Позиция</th>
+                <th class="py-3.5 px-2.5 text-center w-[11%]">Год рожд.</th>
+                <th class="py-3.5 px-2.5 text-center w-[12%]">Эпоха</th>
+                <th class="py-3.5 px-3 min-w-[260px] max-w-[340px] w-[28%]">Клубы в карьере</th>
+                <th class="py-3.5 px-2.5 text-center w-[11%]">Главная лига</th>
+              </tr>
+            </thead>
+            <tbody id="guesses-tbody" class="divide-y divide-slate-800/60"></tbody>
+          </table>
+        </div>
+
+        <div id="empty-table-state" class="py-12 px-4 text-center my-auto">
+          <div class="text-3xl mb-2 opacity-85">⚽</div>
+          <p class="text-sm sm:text-base font-semibold text-slate-300">Сделайте первую попытку в строке поиска выше</p>
+          <p class="text-xs text-slate-500 max-w-xl mx-auto mt-1">
+            В локальной базе <strong class="text-slate-300" id="empty-db-count">506</strong> игроков + строгий онлайн-поиск только по футболистам Wikidata с автосинхронизацией клубов <code class="text-slate-400">P54</code>.
+          </p>
+        </div>
+      </div>
+    </main>
+
+    <footer class="mt-6 text-center text-xs text-slate-500">
+      FOOTBALL LEGENDS • Локальная база 2025/2026 + строгий фильтр Wikidata Entity API
+    </footer>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: ВВОД КОДА ВЫЗОВА -->
+  <div id="code-modal" class="hidden fixed inset-0 z-[100000] bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-md w-full p-5 sm:p-6 border-slate-700 shadow-2xl animate-fade-up">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-black text-white">🔑 Ввести код вызова от друга</h3>
+        <button onclick="closeCodeModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-bold">✕</button>
+      </div>
+      <p class="text-xs sm:text-sm text-slate-300 mb-4">
+        Вставьте код вызова (<code class="text-emerald-300 bg-slate-900 px-1.5 py-0.5 rounded">FL1:...</code>), который прислал друг.
+      </p>
+      <textarea id="paste-code-textarea" rows="3" placeholder="Вставьте код вызова сюда..." class="w-full p-3 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-xs font-mono text-white placeholder-slate-500 outline-none mb-4"></textarea>
+      <div class="flex gap-2">
+        <button onclick="applyChallengeCode()" class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition">🚀 Начать угадывать</button>
+        <button onclick="closeCodeModal()" class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: БЫСТРОЕ ДОБАВЛЕНИЕ ИГРОКА -->
+  <div id="quick-add-modal" class="hidden fixed inset-0 z-[100000] bg-black/80 flex items-center justify-center p-4">
+    <div class="glass-panel rounded-2xl max-w-lg w-full p-5 sm:p-6 border-slate-700 shadow-2xl animate-fade-up">
+      <div class="flex items-center justify-between mb-3">
+        <h3 class="text-lg font-black text-white">+ Добавить футболиста в базу</h3>
+        <button onclick="closeQuickAddModal()" class="w-8 h-8 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center font-bold">✕</button>
+      </div>
+      <div class="space-y-3 text-sm">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Имя и фамилия (RU) *</label>
+            <input id="qa-ru" type="text" placeholder="Напр.: Ли Каттермол" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Имя на английском (EN)</label>
+            <input id="qa-en" type="text" placeholder="Lee Cattermole" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+        </div>
+        <div class="grid grid-cols-3 gap-2.5">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Страна *</label>
+            <input id="qa-country" type="text" value="Англия" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Позиция</label>
+            <select id="qa-pos" class="w-full px-2.5 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white outline-none">
+              <option value="ВРТ">ВРТ</option>
+              <option value="ЗАЩ">ЗАЩ</option>
+              <option value="ПЗ" selected="">ПЗ</option>
+              <option value="НАП">НАП</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Год рожд. *</label>
+            <input id="qa-born" type="number" value="1990" min="1900" max="2012" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Клубы (через запятую) *</label>
+            <input id="qa-clubs" type="text" placeholder="Сандерленд, Мидлсбро" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-400 mb-1">Главная лига</label>
+            <input id="qa-league" type="text" value="АПЛ" placeholder="АПЛ / Ла Лига / РПЛ" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-white outline-none">
+          </div>
+        </div>
+      </div>
+      <div class="flex gap-2 mt-5">
+        <button onclick="saveQuickAddedPlayer()" class="flex-1 py-3 px-4 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-sm transition">✓ Сохранить и выбрать</button>
+        <button onclick="closeQuickAddModal()" class="py-3 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-semibold">Отмена</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- МОДАЛЬНОЕ ОКНО: КАТАЛОГ БАЗЫ -->
+  <div id="database-modal" class="hidden fixed inset-0 z-[100000] bg-black/80 flex items-center justify-center p-3 sm:p-6">
+    <div class="glass-panel rounded-2xl max-w-5xl w-full max-h-[88vh] flex flex-col border-slate-700 shadow-2xl animate-fade-up">
+      <div class="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg sm:text-xl font-black text-white">
+            Каталог базы (<span id="modal-db-total" class="text-emerald-400">0</span> футболистов)
+          </h3>
+          <p class="text-xs text-slate-400">Мгновенный поиск по имени, клубу, стране или лиге</p>
+        </div>
+        <div class="flex items-center gap-2">
+          <button onclick="closeDatabaseModal(); openQuickAddModal('');" class="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/40 text-xs font-bold transition">+ Добавить</button>
+          <button onclick="closeDatabaseModal()" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center font-bold transition">✕</button>
+        </div>
+      </div>
+      <div class="p-3 sm:p-4 bg-slate-900/60 border-b border-slate-800 flex flex-col sm:flex-row gap-2.5">
+        <input id="modal-search-input" type="text" oninput="renderDatabaseList()" placeholder="Фильтр по базе (имя, клуб, страна, лига)..." class="flex-1 px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-500 text-sm text-white placeholder-slate-500 outline-none">
+        <select id="modal-era-select" onchange="renderDatabaseList()" class="px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-slate-200 outline-none">
+          <option value="all">Все эпохи</option>
+          <option value="Легенда до 1990">Легенда до 1990</option>
+          <option value="1990-е">1990-е</option>
+          <option value="2000-е">2000-е</option>
+          <option value="2010-е">2010-е</option>
+          <option value="Действующий">Действующий</option>
+        </select>
+      </div>
+      <div id="modal-players-list" class="p-3 sm:p-4 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5"></div>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * =========================================================================
+     * 1. СПРАВОЧНИКИ СТРАН И WIKIDATA QID
+     * =========================================================================
+     */
+    const COUNTRY_META = {
+      "Россия": { flag: "🇷🇺", region: "Европа" },
+      "СССР": { flag: "🇷🇺", region: "Европа" },
+      "Англия": { flag: "🏴󠁧󠁢󠁥󠁮󠁧󠁿", region: "Европа" },
+      "Шотландия": { flag: "🏴󠁧󠁢󠁳󠁣󠁴󠁿", region: "Европа" },
+      "Уэльс": { flag: "🏴󠁧󠁢󠁷󠁬󠁳󠁿", region: "Европа" },
+      "Северная Ирландия": { flag: "🇬🇧", region: "Европа" },
+      "Ирландия": { flag: "🇮🇪", region: "Европа" },
+      "Франция": { flag: "🇫🇷", region: "Европа" },
+      "Германия": { flag: "🇩🇪", region: "Европа" },
+      "Испания": { flag: "🇪🇸", region: "Европа" },
+      "Италия": { flag: "🇮🇹", region: "Европа" },
+      "Португалия": { flag: "🇵🇹", region: "Европа" },
+      "Нидерланды": { flag: "🇳🇱", region: "Европа" },
+      "Бельгия": { flag: "🇧🇪", region: "Европа" },
+      "Швейцария": { flag: "🇨🇭", region: "Европа" },
+      "Австрия": { flag: "🇦🇹", region: "Европа" },
+      "Польша": { flag: "🇵🇱", region: "Европа" },
+      "Чехия": { flag: "🇨🇿", region: "Европа" },
+      "Словакия": { flag: "🇸🇰", region: "Европа" },
+      "Венгрия": { flag: "🇭🇺", region: "Европа" },
+      "Хорватия": { flag: "🇭🇷", region: "Европа" },
+      "Сербия": { flag: "🇷🇸", region: "Европа" },
+      "Словения": { flag: "🇸🇮", region: "Европа" },
+      "Босния": { flag: "🇧🇦", region: "Европа" },
+      "Черногория": { flag: "🇲🇪", region: "Европа" },
+      "Северная Македония": { flag: "🇲🇰", region: "Европа" },
+      "Албания": { flag: "🇦🇱", region: "Европа" },
+      "Косово": { flag: "🇽🇰", region: "Европа" },
+      "Греция": { flag: "🇬🇷", region: "Европа" },
+      "Турция": { flag: "🇹🇷", region: "Европа" },
+      "Румыния": { flag: "🇷🇴", region: "Европа" },
+      "Болгария": { flag: "🇧🇬", region: "Европа" },
+      "Украина": { flag: "🇺🇦", region: "Европа" },
+      "Беларусь": { flag: "🇧🇾", region: "Европа" },
+      "Казахстан": { flag: "🇰🇿", region: "Европа" },
+      "Грузия": { flag: "🇬🇪", region: "Европа" },
+      "Армения": { flag: "🇦🇲", region: "Европа" },
+      "Израиль": { flag: "🇮🇱", region: "Европа" },
+      "Швеция": { flag: "🇸🇪", region: "Европа" },
+      "Норвегия": { flag: "🇳🇴", region: "Европа" },
+      "Дания": { flag: "🇩🇰", region: "Европа" },
+      "Финляндия": { flag: "🇫🇮", region: "Европа" },
+      "Исландия": { flag: "🇮🇸", region: "Европа" },
+      "Бразилия": { flag: "🇧🇷", region: "Южная Америка" },
+      "Аргентина": { flag: "🇦🇷", region: "Южная Америка" },
+      "Уругвай": { flag: "🇺🇾", region: "Южная Америка" },
+      "Колумбия": { flag: "🇨🇴", region: "Южная Америка" },
+      "Чили": { flag: "🇨🇱", region: "Южная Америка" },
+      "Эквадор": { flag: "🇪🇨", region: "Южная Америка" },
+      "Перу": { flag: "🇵🇪", region: "Южная Америка" },
+      "Парагвай": { flag: "🇵🇾", region: "Южная Америка" },
+      "Венесуэла": { flag: "🇻🇪", region: "Южная Америка" },
+      "США": { flag: "🇺🇸", region: "Северная Америка" },
+      "Канада": { flag: "🇨🇦", region: "Северная Америка" },
+      "Мексика": { flag: "🇲🇽", region: "Северная Америка" },
+      "Коста-Рика": { flag: "🇨🇷", region: "Северная Америка" },
+      "Ямайка": { flag: "🇯🇲", region: "Северная Америка" },
+      "Тринидад и Тобаго": { flag: "🇹🇹", region: "Северная Америка" },
+      "Доминикана": { flag: "🇩🇴", region: "Северная Америка" },
+      "Египет": { flag: "🇪🇬", region: "Африка" },
+      "Марокко": { flag: "🇲🇦", region: "Африка" },
+      "Алжир": { flag: "🇩🇿", region: "Африка" },
+      "Тунис": { flag: "🇹🇳", region: "Африка" },
+      "Сенегал": { flag: "🇸🇳", region: "Африка" },
+      "Кот-д'Ивуар": { flag: "🇨🇮", region: "Африка" },
+      "Камерун": { flag: "🇨🇲", region: "Африка" },
+      "Нигерия": { flag: "🇳🇬", region: "Африка" },
+      "Гана": { flag: "🇬🇭", region: "Африка" },
+      "Мали": { flag: "🇲🇱", region: "Африка" },
+      "Гвинея": { flag: "🇬🇳", region: "Африка" },
+      "ДР Конго": { flag: "🇨🇩", region: "Африка" },
+      "Габон": { flag: "🇬🇦", region: "Африка" },
+      "Буркина-Фасо": { flag: "🇧🇫", region: "Африка" },
+      "ЮАР": { flag: "🇿🇦", region: "Африка" },
+      "Либерия": { flag: "🇱🇷", region: "Африка" },
+      "Того": { flag: "🇹🇬", region: "Африка" },
+      "Ангола": { flag: "🇦🇴", region: "Африка" },
+      "Кабо-Верде": { flag: "🇨🇻", region: "Африка" },
+      "Кения": { flag: "🇰🇪", region: "Африка" },
+      "Япония": { flag: "🇯🇵", region: "Азия" },
+      "Южная Корея": { flag: "🇰🇷", region: "Азия" },
+      "Иран": { flag: "🇮🇷", region: "Азия" },
+      "Узбекистан": { flag: "🇺🇿", region: "Азия" },
+      "Саудовская Аравия": { flag: "🇸🇦", region: "Азия" },
+      "Австралия": { flag: "🇦🇺", region: "Океания" },
+      "Новая Зеландия": { flag: "🇳🇿", region: "Океания" }
+    };
+
+    const WIKIDATA_COUNTRY_QID = {
+      "Q159": "Россия", "Q15180": "СССР", "Q21": "Англия", "Q145": "Англия",
+      "Q22": "Шотландия", "Q25": "Уэльс", "Q26": "Северная Ирландия", "Q27": "Ирландия",
+      "Q142": "Франция", "Q183": "Германия", "Q29": "Испания", "Q38": "Италия",
+      "Q45": "Португалия", "Q55": "Нидерланды", "Q29999": "Нидерланды", "Q31": "Бельгия",
+      "Q39": "Швейцария", "Q40": "Австрия", "Q36": "Польша", "Q213": "Чехия",
+      "Q33946": "Чехия", "Q214": "Словакия", "Q28": "Венгрия", "Q224": "Хорватия",
+      "Q403": "Сербия", "Q36704": "Сербия", "Q215": "Словения", "Q225": "Босния",
+      "Q236": "Черногория", "Q221": "Северная Македония", "Q222": "Албания",
+      "Q1246": "Косово", "Q41": "Греция", "Q43": "Турция", "Q218": "Румыния",
+      "Q219": "Болгария", "Q212": "Украина", "Q184": "Беларусь", "Q232": "Казахстан",
+      "Q230": "Грузия", "Q399": "Армения", "Q801": "Израиль", "Q34": "Швеция",
+      "Q20": "Норвегия", "Q35": "Дания", "Q33": "Финляндия", "Q189": "Исландия",
+      "Q155": "Бразилия", "Q414": "Аргентина", "Q77": "Уругвай", "Q739": "Колумбия",
+      "Q298": "Чили", "Q736": "Эквадор", "Q419": "Перу", "Q733": "Парагвай",
+      "Q717": "Венесуэла", "Q30": "США", "Q16": "Канада", "Q96": "Мексика",
+      "Q800": "Коста-Рика", "Q766": "Ямайка", "Q754": "Тринидад и Тобаго",
+      "Q786": "Доминикана", "Q79": "Египет", "Q1028": "Марокко", "Q262": "Алжир",
+      "Q948": "Тунис", "Q1041": "Сенегал", "Q1008": "Кот-д'Ивуар", "Q1009": "Камерун",
+      "Q1033": "Нигерия", "Q117": "Гана", "Q912": "Мали", "Q1006": "Гвинея",
+      "Q974": "ДР Конго", "Q1000": "Габон", "Q965": "Буркина-Фасо", "Q258": "ЮАР",
+      "Q1014": "Либерия", "Q945": "Того", "Q916": "Ангола", "Q1011": "Кабо-Верде",
+      "Q114": "Кения", "Q17": "Япония", "Q884": "Южная Корея", "Q794": "Иран",
+      "Q265": "Узбекистан", "Q851": "Саудовская Аравия", "Q408": "Австралия",
+      "Q664": "Новая Зеландия"
+    };
+
+    const WIKIDATA_POS_QID = {
+      "Q201330": "ВРТ", "Q336286": "ЗАЩ", "Q193592": "ПЗ", "Q280658": "НАП",
+      "Q6008848": "НАП", "Q2827965": "НАП", "Q5508224": "ЗАЩ", "Q931214": "ПЗ", "Q17524364": "ПЗ"
+    };
+
+    /**
+     * =========================================================================
+     * 2. ЛОКАЛЬНАЯ БАЗА 450+ РЕАЛЬНЫХ ФУТБОЛИСТОВ ВСЕХ ЭПОХ И ЛИГ
+     * =========================================================================
+     */
+    const RAW_PLAYERS = `
+Пеле|Pelé|Бразилия|НАП|1940|Легенда до 1990|Сантос,Нью-Йорк Космос|Бразилейран
+Лев Яшин|Lev Yashin|СССР|ВРТ|1929|Легенда до 1990|Динамо Москва|Чемпионат СССР
+Диего Марадона|Diego Maradona|Аргентина|ПЗ|1960|Легенда до 1990|Архентинос Хуниорс,Бока Хуниорс,Барселона,Наполи,Севилья|Серия А
+Йохан Кройф|Johan Cruyff|Нидерланды|НАП|1947|Легенда до 1990|Аякс,Барселона,Лос-Анджелес Ацтекс,Леванте,Фейеноорд|Эредивизи
+Франц Беккенбауэр|Franz Beckenbauer|Германия|ЗАЩ|1945|Легенда до 1990|Бавария,Нью-Йорк Космос,Гамбург|Бундеслига
+Эйсебио|Eusébio|Португалия|НАП|1942|Легенда до 1990|Бенфика,Бостон Минитмен,Монтеррей|Примейра
+Гарринча|Garrincha|Бразилия|НАП|1933|Легенда до 1990|Ботафого,Коринтианс,Фламенго|Бразилейран
+Мишель Платини|Michel Platini|Франция|ПЗ|1955|Легенда до 1990|Нанси,Сент-Этьен,Ювентус|Серия А
+Зико|Zico|Бразилия|ПЗ|1953|Легенда до 1990|Фламенго,Удинезе,Касима Антлерс|Бразилейран
+Герд Мюллер|Gerd Müller|Германия|НАП|1945|Легенда до 1990|Бавария,Форт-Лодердейл Страйкерс|Бундеслига
+Джордж Бест|George Best|Северная Ирландия|НАП|1946|Легенда до 1990|Манчестер Юнайтед,Фулхэм,Хиберниан|АПЛ
+Бобби Чарльтон|Bobby Charlton|Англия|ПЗ|1937|Легенда до 1990|Манчестер Юнайтед,Престон Норт Энд|АПЛ
+Бобби Мур|Bobby Moore|Англия|ЗАЩ|1941|Легенда до 1990|Вест Хэм,Фулхэм|АПЛ
+Сократес|Sócrates|Бразилия|ПЗ|1954|Легенда до 1990|Ботафого,Коринтианс,Фиорентина,Фламенго,Сантос|Бразилейран
+Ференц Пушкаш|Ferenc Puskás|Венгрия|НАП|1927|Легенда до 1990|Гонвед,Реал Мадрид|Ла Лига
+Альфредо Ди Стефано|Alfredo Di Stéfano|Аргентина|НАП|1926|Легенда до 1990|Ривер Плейт,Мильонариос,Реал Мадрид,Эспаньол|Ла Лига
+Марко ван Бастен|Marco van Basten|Нидерланды|НАП|1964|Легенда до 1990|Аякс,Милан|Серия А
+Рууд Гуллит|Ruud Gullit|Нидерланды|ПЗ|1962|Легенда до 1990|Фейеноорд,ПСВ,Милан,Сампдория,Челси|Серия А
+Франк Райкард|Frank Rijkaard|Нидерланды|ПЗ|1962|Легенда до 1990|Аякс,Сарагоса,Милан|Серия А
+Лотар Маттеус|Lothar Matthäus|Германия|ПЗ|1961|Легенда до 1990|Боруссия Мёнхенгладбах,Бавария,Интер,МетроСтарз|Бундеслига
+Франко Барези|Franco Baresi|Италия|ЗАЩ|1960|Легенда до 1990|Милан|Серия А
+Дино Дзофф|Dino Zoff|Италия|ВРТ|1942|Легенда до 1990|Удинезе,Мантова,Наполи,Ювентус|Серия А
+Кенни Далглиш|Kenny Dalglish|Шотландия|НАП|1951|Легенда до 1990|Селтик,Ливерпуль|АПЛ
+Иан Раш|Ian Rush|Уэльс|НАП|1961|Легенда до 1990|Ливерпуль,Ювентус,Лидс Юнайтед,Ньюкасл Юнайтед|АПЛ
+Гари Линекер|Gary Lineker|Англия|НАП|1960|Легенда до 1990|Лестер Сити,Эвертон,Барселона,Тоттенхэм,Нагоя Грампус|АПЛ
+Руди Фёллер|Rudi Völler|Германия|НАП|1960|Легенда до 1990|Вердер,Рома,Марсель,Байер|Бундеслига
+Юрген Клинсманн|Jürgen Klinsmann|Германия|НАП|1964|1990-е|Штутгарт,Интер,Монако,Тоттенхэм,Бавария,Сампдория|Бундеслига
+Олег Блохин|Oleg Blokhin|СССР|НАП|1952|Легенда до 1990|Динамо Киев,Форвертс,Арис|Чемпионат СССР
+Ринат Дасаев|Rinat Dasayev|СССР|ВРТ|1957|Легенда до 1990|Волгарь,Спартак Москва,Севилья|Чемпионат СССР
+Фёдор Черенков|Fyodor Cherenkov|СССР|ПЗ|1959|Легенда до 1990|Спартак Москва,Ред Стар|Чемпионат СССР
+Игорь Беланов|Igor Belanov|СССР|НАП|1960|Легенда до 1990|Черноморец,Динамо Киев,Боруссия Мёнхенгладбах|Чемпионат СССР
+Эдуард Стрельцов|Eduard Streltsov|СССР|НАП|1937|Легенда до 1990|Торпедо Москва|Чемпионат СССР
+Гордон Бэнкс|Gordon Banks|Англия|ВРТ|1937|Легенда до 1990|Лестер Сити,Сток Сити|АПЛ
+Кевин Киган|Kevin Keegan|Англия|НАП|1951|Легенда до 1990|Сканторп,Ливерпуль,Гамбург,Саутгемптон,Ньюкасл Юнайтед|АПЛ
+Брайан Робсон|Bryan Robson|Англия|ПЗ|1957|Легенда до 1990|Вест Бромвич,Манчестер Юнайтед,Мидлсбро|АПЛ
+Джон Барнс|John Barnes|Англия|ПЗ|1963|1990-е|Уотфорд,Ливерпуль,Ньюкасл Юнайтед,Чарльтон|АПЛ
+Карл-Хайнц Румменигге|Karl-Heinz Rummenigge|Германия|НАП|1955|Легенда до 1990|Бавария,Интер,Серветт|Бундеслига
+Андреас Бреме|Andreas Brehme|Германия|ЗАЩ|1960|1990-е|Кайзерслаутерн,Бавария,Интер,Сарагоса|Бундеслига
+Маттиас Заммер|Matthias Sammer|Германия|ЗАЩ|1967|1990-е|Динамо Дрезден,Штутгарт,Интер,Боруссия Дортмунд|Бундеслига
+Штефан Эффенберг|Stefan Effenberg|Германия|ПЗ|1968|1990-е|Боруссия Мёнхенгладбах,Бавария,Фиорентина,Вольфсбург|Бундеслига
+Джоване Элбер|Giovane Élber|Бразилия|НАП|1972|2000-е|Милан,Грассхоппер,Штутгарт,Бавария,Лион|Бундеслига
+Зе Роберто|Zé Roberto|Бразилия|ПЗ|1974|2000-е|Реал Мадрид,Фламенго,Байер,Бавария,Гамбург,Сантос|Бундеслига
+Лусио|Lúcio|Бразилия|ЗАЩ|1978|2000-е|Интернасьонал,Байер,Бавария,Интер,Ювентус|Бундеслига
+Рой Макай|Roy Makaay|Нидерланды|НАП|1975|2000-е|Витесс,Тенерифе,Депортиво,Бавария,Фейеноорд|Бундеслига
+Клаудио Писарро|Claudio Pizarro|Перу|НАП|1978|2000-е|Альянса Лима,Вердер,Бавария,Челси,Кёльн|Бундеслига
+Ян Коллер|Jan Koller|Чехия|НАП|1973|2000-е|Спарта Прага,Локерен,Андерлехт,Боруссия Дортмунд,Монако,Нюрнберг|Бундеслига
+Томаш Росицки|Tomáš Rosický|Чехия|ПЗ|1980|2000-е|Спарта Прага,Боруссия Дортмунд,Арсенал|АПЛ
+Роман Вайденфеллер|Roman Weidenfeller|Германия|ВРТ|1980|2010-е|Кайзерслаутерн,Боруссия Дортмунд|Бундеслига
+Лукаш Пищек|Łukasz Piszczek|Польша|ЗАЩ|1985|2010-е|Герта,Боруссия Дортмунд|Бундеслига
+Якуб Блащиковски|Jakub Błaszczykowski|Польша|ПЗ|1985|2010-е|Висла Краков,Боруссия Дортмунд,Фиорентина,Вольфсбург|Бундеслига
+Синдзи Кагава|Shinji Kagawa|Япония|ПЗ|1989|2010-е|Сересо Осака,Боруссия Дортмунд,Манчестер Юнайтед,Бешикташ|Бундеслига
+Марио Гётце|Mario Götze|Германия|ПЗ|1992|2010-е|Боруссия Дортмунд,Бавария,ПСВ,Айнтрахт Франкфурт|Бундеслига
+Кевин Филлипс|Kevin Phillips|Англия|НАП|1973|2000-е|Уотфорд,Сандерленд,Саутгемптон,Астон Вилла,Вест Бромвич,Бирмингем,Блэкпул,Кристал Пэлас,Лестер Сити|АПЛ
+Джермейн Дефо|Jermain Defoe|Англия|НАП|1982|2000-е|Вест Хэм,Борнмут,Тоттенхэм,Портсмут,Торонто,Сандерленд,Рейнджерс|АПЛ
+Найл Куинн|Niall Quinn|Ирландия|НАП|1966|1990-е|Арсенал,Манчестер Сити,Сандерленд|АПЛ
+Ли Каттермол|Lee Cattermole|Англия|ПЗ|1988|2010-е|Мидлсбро,Уиган,Сандерленд,ВВВ-Венло|АПЛ
+Себастьян Ларссон|Sebastian Larsson|Швеция|ПЗ|1985|2010-е|Арсенал,Бирмингем,Сандерленд,Халл Сити,АИК|АПЛ
+Даррен Бент|Darren Bent|Англия|НАП|1984|2000-е|Ипсвич Таун,Чарльтон,Тоттенхэм,Сандерленд,Астон Вилла,Фулхэм,Дерби Каунти|АПЛ
+Кенуайн Джонс|Kenwyne Jones|Тринидад и Тобаго|НАП|1984|2000-е|Саутгемптон,Сток Сити,Сандерленд,Кардифф Сити,Борнмут|АПЛ
+Стид Мальбранк|Steed Malbranque|Франция|ПЗ|1980|2000-е|Лион,Фулхэм,Тоттенхэм,Сандерленд,Сент-Этьен|АПЛ
+Крэйг Гордон|Craig Gordon|Шотландия|ВРТ|1982|2000-е|Хартс,Сандерленд,Селтик|АПЛ
+Джордан Пикфорд|Jordan Pickford|Англия|ВРТ|1994|Действующий|Сандерленд,Престон Норт Энд,Эвертон|АПЛ
+Джордан Хендерсон|Jordan Henderson|Англия|ПЗ|1990|2010-е|Сандерленд,Ливерпуль,Аль-Иттифак,Аякс|АПЛ
+Джон О'Ши|John O'Shea|Ирландия|ЗАЩ|1981|2000-е|Манчестер Юнайтед,Сандерленд,Рединг|АПЛ
+Уэс Браун|Wes Brown|Англия|ЗАЩ|1979|2000-е|Манчестер Юнайтед,Сандерленд,Блэкберн Роверс|АПЛ
+Адам Джонсон|Adam Johnson|Англия|ПЗ|1987|2010-е|Мидлсбро,Манчестер Сити,Сандерленд|АПЛ
+Стивен Флетчер|Steven Fletcher|Шотландия|НАП|1987|2010-е|Хиберниан,Бёрнли,Вулверхэмптон,Сандерленд,Шеффилд Уэнсдей,Сток Сити|АПЛ
+Фабио Борини|Fabio Borini|Италия|НАП|1991|2010-е|Челси,Суонси Сити,Рома,Ливерпуль,Сандерленд,Милан,Верона,Сампдория|АПЛ
+Вахби Хазри|Wahbi Khazri|Тунис|ПЗ|1991|2010-е|Бастия,Бордо,Сандерленд,Ренн,Сент-Этьен,Монпелье|Лига 1
+Джермейн Ленс|Jeremain Lens|Нидерланды|НАП|1987|2010-е|АЗ,ПСВ,Динамо Киев,Сандерленд,Фенербахче,Бешикташ|Эредивизи
+Янн М'Вила|Yann M'Vila|Франция|ПЗ|1990|2010-е|Ренн,Рубин,Интер,Сандерленд,Сент-Этьен,Олимпиакос|Лига 1
+Симон Миньоле|Simon Mignolet|Бельгия|ВРТ|1988|2010-е|Сент-Трюйден,Сандерленд,Ливерпуль,Брюгге|АПЛ
+Маркос Алонсо|Marcos Alonso|Испания|ЗАЩ|1990|2010-е|Реал Мадрид,Болтон,Фиорентина,Сандерленд,Челси,Барселона,Сельта|АПЛ
+Асамао Гьян|Asamoah Gyan|Гана|НАП|1985|2010-е|Удинезе,Модена,Ренн,Сандерленд,Аль-Айн,Кайсериспор|АПЛ
+Дэнни Уэлбек|Danny Welbeck|Англия|НАП|1990|2010-е|Манчестер Юнайтед,Престон Норт Энд,Сандерленд,Арсенал,Уотфорд,Брайтон|АПЛ
+Джонни Эванс|Jonny Evans|Северная Ирландия|ЗАЩ|1988|2010-е|Манчестер Юнайтед,Сандерленд,Вест Бромвич,Лестер Сити|АПЛ
+Крис Ригг|Chris Rigg|Англия|ПЗ|2007|Действующий|Сандерленд|Чемпионшип
+Джоб Беллингем|Jobe Bellingham|Англия|ПЗ|2005|Действующий|Бирмингем,Сандерленд,Боруссия Дортмунд|Бундеслига
+Вильсон Изидор|Wilson Isidor|Франция|НАП|2000|Действующий|Монако,Локомотив Москва,Зенит,Сандерленд|АПЛ
+Энцо Ле Фе|Enzo Le Fée|Франция|ПЗ|2000|Действующий|Лорьян,Ренн,Рома,Сандерленд|АПЛ
+Гранит Джака|Granit Xhaka|Швейцария|ПЗ|1992|Действующий|Базель,Боруссия Мёнхенгладбах,Арсенал,Байер,Сандерленд|АПЛ
+Брайан Бробби|Brian Brobbey|Нидерланды|НАП|2002|Действующий|Аякс,РБ Лейпциг,Сандерленд|АПЛ
+Робин Руфс|Robin Roefs|Нидерланды|ВРТ|2003|Действующий|НЕК Неймеген,Сандерленд|АПЛ
+Амад Диалло|Amad Diallo|Кот-д'Ивуар|НАП|2002|Действующий|Аталанта,Манчестер Юнайтед,Рейнджерс,Сандерленд|АПЛ
+Майкл Каррик|Michael Carrick|Англия|ПЗ|1981|2000-е|Вест Хэм,Суиндон Таун,Бирмингем,Тоттенхэм,Манчестер Юнайтед|АПЛ
+Алан Ширер|Alan Shearer|Англия|НАП|1970|1990-е|Саутгемптон,Блэкберн Роверс,Ньюкасл Юнайтед|АПЛ
+Тьерри Анри|Thierry Henry|Франция|НАП|1977|2000-е|Монако,Ювентус,Арсенал,Барселона,Нью-Йорк Ред Буллз|АПЛ
+Деннис Бергкамп|Dennis Bergkamp|Нидерланды|НАП|1969|1990-е|Аякс,Интер,Арсенал|АПЛ
+Патрик Виейра|Patrick Vieira|Франция|ПЗ|1976|2000-е|Канн,Милан,Арсенал,Ювентус,Интер,Манчестер Сити|АПЛ
+Робер Пирес|Robert Pires|Франция|ПЗ|1973|2000-е|Мец,Марсель,Арсенал,Вильярреал,Астон Вилла|АПЛ
+Фредрик Юнгберг|Freddie Ljungberg|Швеция|ПЗ|1977|2000-е|Хальмстад,Арсенал,Вест Хэм,Селтик|АПЛ
+Сол Кэмпбелл|Sol Campbell|Англия|ЗАЩ|1974|2000-е|Тоттенхэм,Арсенал,Портсмут,Ньюкасл Юнайтед|АПЛ
+Тони Адамс|Tony Adams|Англия|ЗАЩ|1966|1990-е|Арсенал|АПЛ
+Иан Райт|Ian Wright|Англия|НАП|1963|1990-е|Кристал Пэлас,Арсенал,Вест Хэм,Ноттингем Форест,Селтик,Бёрнли|АПЛ
+Эшли Коул|Ashley Cole|Англия|ЗАЩ|1980|2000-е|Арсенал,Кристал Пэлас,Челси,Рома,Лос-Анджелес Гэлакси,Дерби Каунти|АПЛ
+Йенс Леманн|Jens Lehmann|Германия|ВРТ|1969|2000-е|Шальке 04,Милан,Боруссия Дортмунд,Арсенал,Штутгарт|АПЛ
+Дэвид Симен|David Seaman|Англия|ВРТ|1963|1990-е|Бирмингем,КПР,Арсенал,Манчестер Сити|АПЛ
+Марк Овермарс|Marc Overmars|Нидерланды|ПЗ|1973|1990-е|Виллем II,Аякс,Арсенал,Барселона|АПЛ
+Эммануэль Пети|Emmanuel Petit|Франция|ПЗ|1970|1990-е|Монако,Арсенал,Барселона,Челси|АПЛ
+Жилберту Силва|Gilberto Silva|Бразилия|ПЗ|1976|2000-е|Атлетико Минейро,Арсенал,Панатинаикос,Гремио|АПЛ
+Коло Туре|Kolo Touré|Кот-д'Ивуар|ЗАЩ|1981|2000-е|АСЕК Мимозас,Арсенал,Манчестер Сити,Ливерпуль,Селтик|АПЛ
+Хосе Антонио Рейес|José Antonio Reyes|Испания|НАП|1983|2000-е|Севилья,Арсенал,Реал Мадрид,Атлетико Мадрид,Бенфика,Эспаньол|Ла Лига
+Александр Глеб|Alexander Hleb|Беларусь|ПЗ|1981|2000-е|БАТЭ,Штутгарт,Арсенал,Барселона,Бирмингем,Вольфсбург,Крылья Советов|АПЛ
+Бакари Санья|Bacary Sagna|Франция|ЗАЩ|1983|2010-е|Осер,Арсенал,Манчестер Сити,Беневенто|АПЛ
+Гаэль Клиши|Gaël Clichy|Франция|ЗАЩ|1985|2010-е|Канн,Арсенал,Манчестер Сити,Истанбул Башакшехир,Серветт|АПЛ
+Самир Насри|Samir Nasri|Франция|ПЗ|1987|2010-е|Марсель,Арсенал,Манчестер Сити,Севилья,Вест Хэм,Андерлехт|АПЛ
+Андрей Аршавин|Andrey Arshavin|Россия|НАП|1981|2000-е|Зенит,Арсенал,Кубань,Кайрат|РПЛ
+Тео Уолкотт|Theo Walcott|Англия|НАП|1989|2010-е|Саутгемптон,Арсенал,Эвертон|АПЛ
+Джек Уилшир|Jack Wilshere|Англия|ПЗ|1992|2010-е|Арсенал,Болтон,Борнмут,Вест Хэм,Орхус|АПЛ
+Аарон Рэмзи|Aaron Ramsey|Уэльс|ПЗ|1990|2010-е|Кардифф Сити,Арсенал,Ювентус,Рейнджерс,Ницца|АПЛ
+Санти Касорла|Santi Cazorla|Испания|ПЗ|1984|2010-е|Вильярреал,Рекреативо,Малага,Арсенал,Аль-Садд,Реал Овьедо|Ла Лига
+Лоран Косельни|Laurent Koscielny|Франция|ЗАЩ|1985|2010-е|Генгам,Тур,Лорьян,Арсенал,Бордо|АПЛ
+Пер Мертезакер|Per Mertesacker|Германия|ЗАЩ|1984|2010-е|Ганновер,Вердер,Арсенал|Бундеслига
+Николя Анелька|Nicolas Anelka|Франция|НАП|1979|2000-е|ПСЖ,Арсенал,Реал Мадрид,Ливерпуль,Манчестер Сити,Фенербахче,Болтон,Челси,Ювентус,Вест Бромвич|АПЛ
+Уэйн Руни|Wayne Rooney|Англия|НАП|1985|2000-е|Эвертон,Манчестер Юнайтед,Ди Си Юнайтед,Дерби Каунти|АПЛ
+Пол Скоулз|Paul Scholes|Англия|ПЗ|1974|2000-е|Манчестер Юнайтед|АПЛ
+Рой Кин|Roy Keane|Ирландия|ПЗ|1971|1990-е|Ноттингем Форест,Манчестер Юнайтед,Селтик|АПЛ
+Райан Гиггз|Ryan Giggs|Уэльс|ПЗ|1973|2000-е|Манчестер Юнайтед|АПЛ
+Гари Невилл|Gary Neville|Англия|ЗАЩ|1975|2000-е|Манчестер Юнайтед|АПЛ
+Фил Невилл|Phil Neville|Англия|ЗАЩ|1977|2000-е|Манчестер Юнайтед,Эвертон|АПЛ
+Дэвид Бекхэм|David Beckham|Англия|ПЗ|1975|2000-е|Манчестер Юнайтед,Престон Норт Энд,Реал Мадрид,Лос-Анджелес Гэлакси,Милан,ПСЖ|АПЛ
+Эрик Кантона|Éric Cantona|Франция|НАП|1966|1990-е|Осер,Марсель,Бордо,Монпелье,Лидс Юнайтед,Манчестер Юнайтед|АПЛ
+Рио Фердинанд|Rio Ferdinand|Англия|ЗАЩ|1978|2000-е|Вест Хэм,Борнмут,Лидс Юнайтед,Манчестер Юнайтед,КПР|АПЛ
+Неманья Видич|Nemanja Vidić|Сербия|ЗАЩ|1981|2000-е|Црвена Звезда,Спартак Москва,Манчестер Юнайтед,Интер|АПЛ
+Патрис Эвра|Patrice Evra|Франция|ЗАЩ|1981|2000-е|Монца,Ницца,Монако,Манчестер Юнайтед,Ювентус,Марсель,Вест Хэм|АПЛ
+Руд ван Нистелрой|Ruud van Nistelrooy|Нидерланды|НАП|1976|2000-е|Херенвен,ПСВ,Манчестер Юнайтед,Реал Мадрид,Гамбург,Малага|АПЛ
+Димитар Бербатов|Dimitar Berbatov|Болгария|НАП|1981|2000-е|ЦСКА София,Байер,Тоттенхэм,Манчестер Юнайтед,Фулхэм,Монако,ПАОК|АПЛ
+Карлос Тевес|Carlos Tevez|Аргентина|НАП|1984|2000-е|Бока Хуниорс,Коринтианс,Вест Хэм,Манчестер Юнайтед,Манчестер Сити,Ювентус,Шанхай Шэньхуа|АПЛ
+Пак Чи Сон|Park Ji-sung|Южная Корея|ПЗ|1981|2000-е|Киото Пёрпл Санга,ПСВ,Манчестер Юнайтед,КПР|АПЛ
+Эдвин ван дер Сар|Edwin van der Sar|Нидерланды|ВРТ|1970|2000-е|Аякс,Ювентус,Фулхэм,Манчестер Юнайтед|АПЛ
+Петер Шмейхель|Peter Schmeichel|Дания|ВРТ|1963|1990-е|Брондбю,Манчестер Юнайтед,Спортинг,Астон Вилла,Манчестер Сити|АПЛ
+Уле Гуннар Сульшер|Ole Gunnar Solskjær|Норвегия|НАП|1973|2000-е|Молде,Манчестер Юнайтед|АПЛ
+Энди Коул|Andy Cole|Англия|НАП|1971|1990-е|Арсенал,Бристоль Сити,Ньюкасл Юнайтед,Манчестер Юнайтед,Блэкберн Роверс,Фулхэм,Манчестер Сити,Портсмут,Сандерленд|АПЛ
+Дуайт Йорк|Dwight Yorke|Тринидад и Тобаго|НАП|1971|1990-е|Астон Вилла,Манчестер Юнайтед,Блэкберн Роверс,Бирмингем,Сидней,Сандерленд|АПЛ
+Тедди Шерингем|Teddy Sheringham|Англия|НАП|1966|1990-е|Миллуолл,Ноттингем Форест,Тоттенхэм,Манчестер Юнайтед,Портсмут,Вест Хэм|АПЛ
+Андрей Канчельскис|Andrei Kanchelskis|Россия|ПЗ|1969|1990-е|Динамо Киев,Шахтёр Донецк,Манчестер Юнайтед,Эвертон,Фиорентина,Рейнджерс,Манчестер Сити,Саутгемптон,Крылья Советов|АПЛ
+Нани|Nani|Португалия|НАП|1986|2010-е|Спортинг,Манчестер Юнайтед,Фенербахче,Валенсия,Лацио,Орландо Сити,Венеция|АПЛ
+Луи Саа|Louis Saha|Франция|НАП|1978|2000-е|Мец,Ньюкасл Юнайтед,Фулхэм,Манчестер Юнайтед,Эвертон,Тоттенхэм,Сандерленд,Лацио|АПЛ
+Антонио Валенсия|Antonio Valencia|Эквадор|ЗАЩ|1985|2010-е|Эль Насьональ,Вильярреал,Рекреативо,Уиган,Манчестер Юнайтед,ЛДУ Кито|АПЛ
+Эшли Янг|Ashley Young|Англия|ЗАЩ|1985|2010-е|Уотфорд,Астон Вилла,Манчестер Юнайтед,Интер,Эвертон,Ипсвич Таун|АПЛ
+Крис Смоллинг|Chris Smalling|Англия|ЗАЩ|1989|2010-е|Мейдстон,Фулхэм,Манчестер Юнайтед,Рома,Аль-Фейха|АПЛ
+Хуан Мата|Juan Mata|Испания|ПЗ|1988|2010-е|Валенсия,Челси,Манчестер Юнайтед,Галатасарай,Виссел Кобе|АПЛ
+Маруан Феллайни|Marouane Fellaini|Бельгия|ПЗ|1987|2010-е|Стандард,Эвертон,Манчестер Юнайтед,Шаньдун Тайшань|АПЛ
+Дейли Блинд|Daley Blind|Нидерланды|ЗАЩ|1990|2010-е|Аякс,Гронинген,Манчестер Юнайтед,Бавария,Жирона|Эредивизи
+Неманья Матич|Nemanja Matić|Сербия|ПЗ|1988|2010-е|Кошице,Челси,Витесс,Бенфика,Манчестер Юнайтед,Рома,Ренн,Лион|АПЛ
+Давид Де Хеа|David de Gea|Испания|ВРТ|1990|2010-е|Атлетико Мадрид,Манчестер Юнайтед,Фиорентина|АПЛ
+Стивен Джеррард|Steven Gerrard|Англия|ПЗ|1980|2000-е|Ливерпуль,Лос-Анджелес Гэлакси|АПЛ
+Майкл Оуэн|Michael Owen|Англия|НАП|1979|2000-е|Ливерпуль,Реал Мадрид,Ньюкасл Юнайтед,Манчестер Юнайтед,Сток Сити|АПЛ
+Робби Фаулер|Robbie Fowler|Англия|НАП|1975|1990-е|Ливерпуль,Лидс Юнайтед,Манчестер Сити,Кардифф Сити,Блэкберн Роверс|АПЛ
+Джейми Каррагер|Jamie Carragher|Англия|ЗАЩ|1978|2000-е|Ливерпуль|АПЛ
+Сами Хююпя|Sami Hyypiä|Финляндия|ЗАЩ|1973|2000-е|МюПа-47,Виллем II,Ливерпуль,Байер|АПЛ
+Фернандо Торрес|Fernando Torres|Испания|НАП|1984|2000-е|Атлетико Мадрид,Ливерпуль,Челси,Милан,Саган Тосу|АПЛ
+Хаби Алонсо|Xabi Alonso|Испания|ПЗ|1981|2000-е|Реал Сосьедад,Эйбар,Ливерпуль,Реал Мадрид,Бавария|Ла Лига
+Стив Макманаман|Steve McManaman|Англия|ПЗ|1972|1990-е|Ливерпуль,Реал Мадрид,Манчестер Сити|АПЛ
+Йон Арне Риисе|John Arne Riise|Норвегия|ЗАЩ|1980|2000-е|Олесунн,Монако,Ливерпуль,Рома,Фулхэм,АПОЭЛ|АПЛ
+Пепе Рейна|Pepe Reina|Испания|ВРТ|1982|2000-е|Барселона,Вильярреал,Ливерпуль,Наполи,Бавария,Милан,Астон Вилла,Лацио,Комо|АПЛ
+Даниэль Аггер|Daniel Agger|Дания|ЗАЩ|1984|2010-е|Брондбю,Ливерпуль|АПЛ
+Мартин Шкртел|Martin Škrtel|Словакия|ЗАЩ|1984|2010-е|Тренчин,Зенит,Ливерпуль,Фенербахче,Истанбул Башакшехир|АПЛ
+Дирк Кюйт|Dirk Kuyt|Нидерланды|НАП|1980|2000-е|Утрехт,Фейеноорд,Ливерпуль,Фенербахче|Эредивизи
+Хавьер Маскерано|Javier Mascherano|Аргентина|ПЗ|1984|2010-е|Ривер Плейт,Коринтианс,Вест Хэм,Ливерпуль,Барселона,Хэбэй Чайна Форчун,Эстудиантес|Ла Лига
+Даниэль Старридж|Daniel Sturridge|Англия|НАП|1989|2010-е|Манчестер Сити,Челси,Болтон,Ливерпуль,Вест Бромвич,Трабзонспор|АПЛ
+Джорджиньо Вейналдум|Georginio Wijnaldum|Нидерланды|ПЗ|1990|2010-е|Фейеноорд,ПСВ,Ньюкасл Юнайтед,Ливерпуль,ПСЖ,Рома,Аль-Иттифак|АПЛ
+Фрэнк Лэмпард|Frank Lampard|Англия|ПЗ|1978|2000-е|Вест Хэм,Суонси Сити,Челси,Манчестер Сити,Нью-Йорк Сити|АПЛ
+Джон Терри|John Terry|Англия|ЗАЩ|1980|2000-е|Челси,Ноттингем Форест,Астон Вилла|АПЛ
+Дидье Дрогба|Didier Drogba|Кот-д'Ивуар|НАП|1978|2000-е|Ле-Ман,Генгам,Марсель,Челси,Шанхай Шэньхуа,Галатасарай,Монреаль Импакт|АПЛ
+Петр Чех|Petr Čech|Чехия|ВРТ|1982|2000-е|Спарта Прага,Ренн,Челси,Арсенал|АПЛ
+Клод Макелеле|Claude Makelele|Франция|ПЗ|1973|2000-е|Нант,Марсель,Сельта,Реал Мадрид,Челси,ПСЖ|АПЛ
+Майкл Эссьен|Michael Essien|Гана|ПЗ|1982|2000-е|Бастия,Лион,Челси,Реал Мадрид,Милан,Панатинаикос|АПЛ
+Джанфранко Дзола|Gianfranco Zola|Италия|НАП|1966|1990-е|Наполи,Парма,Челси,Кальяри|АПЛ
+Джимми Флойд Хассельбайнк|Jimmy Floyd Hasselbaink|Нидерланды|НАП|1972|2000-е|Боавишта,Лидс Юнайтед,Атлетико Мадрид,Челси,Мидлсбро,Чарльтон,Кардифф Сити|АПЛ
+Эйдур Гудьонсен|Eiður Guðjohnsen|Исландия|НАП|1978|2000-е|ПСВ,Болтон,Челси,Барселона,Монако,Тоттенхэм,Сток Сити,Фулхэм|АПЛ
+Рикарду Карвалью|Ricardo Carvalho|Португалия|ЗАЩ|1978|2000-е|Порту,Челси,Реал Мадрид,Монако,Шанхай СИПГ|АПЛ
+Бранислав Иванович|Branislav Ivanović|Сербия|ЗАЩ|1984|2010-е|ОФК Белград,Локомотив Москва,Челси,Зенит,Вест Бромвич|АПЛ
+Давид Луис|David Луис|Бразилия|ЗАЩ|1987|2010-е|Витория,Бенфика,Челси,ПСЖ,Арсенал,Фламенго,Форталеза|АПЛ
+Сесар Аспиликуэта|César Azpilicueta|Испания|ЗАЩ|1989|2010-е|Осасуна,Марсель,Челси,Атлетико Мадрид|АПЛ
+Виллиан|Willian|Бразилия|НАП|1988|2010-е|Коринтианс,Шахтёр Донецк,Анжи,Челси,Арсенал,Фулхэм,Олимпиакос|АПЛ
+Диего Коста|Diego Costa|Испания|НАП|1988|2010-е|Брага,Сельта,Альбасете,Вальядолид,Райо Вальекано,Атлетико Мадрид,Челси,Атлетико Минейро,Вулверхэмптон,Ботафого|Ла Лига
+Жоржиньо|Jorginho|Италия|ПЗ|1991|Действующий|Верона,Наполи,Челси,Арсенал,Фламенго|АПЛ
+Матео Ковачич|Mateo Kovačić|Хорватия|ПЗ|1994|Действующий|Динамо Загреб,Интер,Реал Мадрид,Челси,Манчестер Сити|АПЛ
+Антонио Рюдигер|Antonio Rüdiger|Германия|ЗАЩ|1993|Действующий|Штутгарт,Рома,Челси,Реал Мадрид|АПЛ
+Кай Хаверц|Kai Havertz|Германия|НАП|1999|Действующий|Байер,Челси,Арсенал|АПЛ
+Гарет Бэйл|Gareth Bale|Уэльс|НАП|1989|2010-е|Саутгемптон,Тоттенхэм,Реал Мадрид,Лос-Анджелес|Ла Лига
+Лука Модрич|Luka Modrić|Хорватия|ПЗ|1985|2010-е|Динамо Загреб,Тоттенхэм,Реал Мадрид,Милан|Ла Лига
+Гарри Кейн|Harry Kane|Англия|НАП|1993|Действующий|Тоттенхэм,Лестер Сити,Норвич Сити,Бавария|АПЛ
+Сон Хын Мин|Son Heung-min|Южная Корея|НАП|1992|Действующий|Гамбург,Байер,Тоттенхэм|АПЛ
+Кристиан Эриксен|Christian Eriksen|Дания|ПЗ|1992|2010-е|Аякс,Тоттенхэм,Интер,Брентфорд,Манчестер Юнайтед|АПЛ
+Уго Льорис|Hugo Lloris|Франция|ВРТ|1986|2010-е|Ницца,Лион,Тоттенхэм,Лос-Анджелес|АПЛ
+Кайл Уокер|Kyle Walker|Англия|ЗАЩ|1990|2010-е|Шеффилд Юнайтед,КПР,Астон Вилла,Тоттенхэм,Манчестер Сити,Милан,Бёрнли|АПЛ
+Серхио Агуэро|Серхио Агуэро|Аргентина|НАП|1988|2010-е|Индепендьенте,Атлетико Мадрид,Манчестер Сити,Барселона|АПЛ
+Давид Сильва|David Silva|Испания|ПЗ|1986|2010-е|Валенсия,Эйбар,Сельта,Манчестер Сити,Реал Сосьедад|АПЛ
+Яя Туре|Yaya Touré|Кот-д'Ивуар|ПЗ|1983|2010-е|Металлург Донецк,Олимпиакос,Монако,Барселона,Манчестер Сити|АПЛ
+Венсан Компани|Vincent Kompany|Бельгия|ЗАЩ|1986|2010-е|Андерлехт,Гамбург,Манчестер Сити|АПЛ
+Кевин Де Брёйне|Kevin De Bruyne|Бельгия|ПЗ|1991|2010-е|Генк,Челси,Вердер,Вольфсбург,Манчестер Сити,Наполи|АПЛ
+Фернандиньо|Fernandinho|Бразилия|ПЗ|1985|2010-е|Атлетико Паранаэнсе,Шахтёр Донецк,Манчестер Сити|АПЛ
+Джо Харт|Joe Hart|Англия|ВРТ|1987|2010-е|Шрусбери,Манчестер Сити,Бирмингем,Торино,Вест Хэм,Бёрнли,Тоттенхэм,Селтик|АПЛ
+Эдин Джеко|Edin Džeko|Босния|НАП|1986|2010-е|Железничар,Теплице,Вольфсбург,Манчестер Сити,Рома,Интер,Фенербахче,Фиорентина|Серия А
+Марио Балотелли|Mario Balotelli|Италия|НАП|1990|2010-е|Интер,Манчестер Сити,Милан,Ливерпуль,Ницца,Марсель,Брешиа,Монца,Адана Демирспор,Дженоа|Серия А
+Рахим Стерлинг|Raheem Sterling|Англия|НАП|1994|Действующий|Ливерпуль,Манчестер Сити,Челси,Арсенал|АПЛ
+Лерой Сане|Leroy Sané|Германия|НАП|1996|Действующий|Шальке 04,Манчестер Сити,Бавария,Галатасарай|Бундеслига
+Рияд Марез|Riyad Mahrez|Алжир|НАП|1991|2010-е|Гавр,Лестер Сити,Манчестер Сити,Аль-Ахли|АПЛ
+Жоау Канселу|João Cancelo|Португалия|ЗАЩ|1994|Действующий|Бенфика,Валенсия,Интер,Ювентус,Манчестер Сити,Бавария,Барселона,Аль-Хиляль|АПЛ
+Фил Фоден|Phil Foden|Англия|ПЗ|2000|Действующий|Манчестер Сити|АПЛ
+Джек Грилиш|Jack Grealish|Англия|ПЗ|1995|Действующий|Астон Вилла,Ноттс Каунти,Манчестер Сити,Эвертон|АПЛ
+Бернарду Силва|Bernardo Silva|Португалия|ПЗ|1994|Действующий|Бенфика,Монако,Манчестер Сити|АПЛ
+Рубен Диаш|Rúben Dias|Португалия|ЗАЩ|1997|Действующий|Бенфика,Манчестер Сити|АПЛ
+Родри|Rodri|Испания|ПЗ|1996|Действующий|Вильярреал,Атлетико Мадрид,Манчестер Сити|АПЛ
+Эрлинг Холанд|Erling Haaland|Норвегия|НАП|2000|Действующий|Брюне,Молде,Ред Булл Зальцбург,Боруссия Дортмунд,Манчестер Сити|АПЛ
+Эдерсон|Ederson|Бразилия|ВРТ|1993|Действующий|Риу Аве,Бенфика,Манчестер Сити,Фенербахче|АПЛ
+Йошко Гвардиол|Joško Gvardiol|Хорватия|ЗАЩ|2002|Действующий|Динамо Загреб,РБ Лейпциг,Манчестер Сити|АПЛ
+Жереми Доку|Jérémy Doku|Бельгия|НАП|2002|Действующий|Андерлехт,Ренн,Манчестер Сити|АПЛ
+Джанлуиджи Доннарумма|Gianluigi Donnarumma|Италия|ВРТ|1999|Действующий|Милан,ПСЖ,Манчестер Сити|АПЛ
+Грегор Кобель|Gregor Kobel|Швейцария|ВРТ|1997|Действующий|Грассхоппер,Хоффенхайм,Аугсбург,Штутгарт,Боруссия Дортмунд|Бундеслига
+Тейани Рейндерс|Tijjani Reijnders|Нидерланды|ПЗ|1998|Действующий|ПЕК Зволле,АЗ,Валвейк,Милан,Манчестер Сити|АПЛ
+Омар Мармуш|Omar Marmoush|Египет|НАП|1999|Действующий|Вади Дегла,Вольфсбург,Санкт-Паули,Штутгарт,Айнтрахт Франкфурт,Манчестер Сити|АПЛ
+Джеймс Милнер|James Milner|Англия|ПЗ|1986|2010-е|Лидс Юнайтед,Ньюкасл Юнайтед,Астон Вилла,Манчестер Сити,Ливерпуль,Брайтон|АПЛ
+Паоло Ди Канио|Paolo Di Canio|Италия|НАП|1968|1990-е|Лацио,Ювентус,Наполи,Милан,Селтик,Шеффилд Уэнсдей,Вест Хэм,Чарльтон|АПЛ
+Джей-Джей Окоча|Jay-Jay Okocha|Нигерия|ПЗ|1973|2000-е|Айнтрахт Франкфурт,Фенербахче,ПСЖ,Болтон,Халл Сити|АПЛ
+Питер Крауч|Peter Crouch|Англия|НАП|1981|2000-е|КПР,Портсмут,Астон Вилла,Саутгемптон,Ливерпуль,Тоттенхэм,Сток Сити,Бёрнли|АПЛ
+Робби Кин|Robbie Keane|Ирландия|НАП|1980|2000-е|Вулверхэмптон,Ковентри Сити,Интер,Лидс Юнайтед,Тоттенхэм,Ливерпуль,Селтик,Вест Хэм,Лос-Анджелес Гэлакси,Астон Вилла|АПЛ
+Тим Кэхилл|Tim Cahill|Австралия|ПЗ|1979|2000-е|Миллуолл,Эвертон,Нью-Йорк Ред Буллз,Шанхай Шэньхуа|АПЛ
+Микель Артета|Mikel Arteta|Испания|ПЗ|1982|2000-е|ПСЖ,Рейнджерс,Реал Сосьедад,Эвертон,Арсенал|АПЛ
+Ромелу Лукаку|Romelu Lukaku|Бельгия|НАП|1993|Действующий|Андерлехт,Челси,Вест Бромвич,Эвертон,Манчестер Юнайтед,Интер,Рома,Наполи|Серия А
+Александер Исак|Alexander Isak|Швеция|НАП|1999|Действующий|АИК,Боруссия Дортмунд,Виллем II,Реал Сосьедад,Ньюкасл Юнайтед,Ливерпуль|АПЛ
+Бруно Гимарайнс|Bruno Guimarães|Бразилия|ПЗ|1997|Действующий|Атлетико Паранаэнсе,Лион,Ньюкасл Юнайтед|АПЛ
+Энтони Гордон|Anthony Gordon|Англия|НАП|2001|Действующий|Эвертон,Престон Норт Энд,Ньюкасл Юнайтед|АПЛ
+Сандро Тонали|Sandro Tonali|Италия|ПЗ|2000|Действующий|Брешиа,Милан,Ньюкасл Юнайтед|Серия А
+Джейми Варди|Jamie Vardy|Англия|НАП|1987|2010-е|Флитвуд Таун,Лестер Сити,Кремонезе|АПЛ
+Каспер Шмейхель|Kasper Schmeichel|Дания|ВРТ|1986|2010-е|Манчестер Сити,Ноттс Каунти,Лидс Юнайтед,Лестер Сити,Ницца,Андерлехт,Селтик|АПЛ
+Юри Тилеманс|Youri Tielemans|Бельгия|ПЗ|1997|Действующий|Андерлехт,Монако,Лестер Сити,Астон Вилла|АПЛ
+Джеймс Мэддисон|James Maddison|Англия|ПЗ|1996|Действующий|Ковентри Сити,Норвич Сити,Абердин,Лестер Сити,Тоттенхэм|АПЛ
+Гарри Магуайр|Harry Maguire|Англия|ЗАЩ|1993|Действующий|Шеффилд Юнайтед,Халл Сити,Уиган,Лестер Сити,Манчестер Юнайтед|АПЛ
+Олли Уоткинс|Ollie Watkins|Англия|НАП|1995|Действующий|Эксетер Сити,Брентфорд,Астон Вилла|АПЛ
+Эмилиано Мартинес|Emiliano Martínez|Аргентина|ВРТ|1992|Действующий|Арсенал,Рединг,Астон Вилла|АПЛ
+Букайо Сака|Bukayo Saka|Англия|НАП|2001|Действующий|Арсенал|АПЛ
+Деклан Райс|Declan Rice|Англия|ПЗ|1999|Действующий|Вест Хэм,Арсенал|АПЛ
+Мартин Эдегор|Martin Ødegaard|Норвегия|ПЗ|1998|Действующий|Стрёмсгодсет,Реал Мадрид,Херенвен,Витесс,Реал Сосьедад,Арсенал|АПЛ
+Вильям Салиба|William Saliba|Франция|ЗАЩ|2001|Действующий|Сент-Этьен,Ницца,Марсель,Арсенал|АПЛ
+Габриэл Магальяйнс|Gabriel Magalhães|Бразилия|ЗАЩ|1997|Действующий|Аваи,Лилль,Динамо Загреб,Арсенал|АПЛ
+Габриэл Мартинелли|Gabriel Martinelli|Бразилия|НАП|2001|Действующий|Итуано,Арсенал|АПЛ
+Мартин Субименди|Martín Zubimendi|Испания|ПЗ|1999|Действующий|Реал Сосьедад,Арсенал|АПЛ
+Виктор Дьёкереш|Viktor Gyökeres|Швеция|НАП|1998|Действующий|Брайтон,Суонси Сити,Ковентри Сити,Спортинг,Арсенал|АПЛ
+Коул Палмер|Cole Palmer|Англия|ПЗ|2002|Действующий|Манчестер Сити,Челси|АПЛ
+Николас Джексон|Nicolas Jackson|Сенегал|НАП|2001|Действующий|Вильярреал,Челси,Бавария|АПЛ
+Энцо Фернандес|Enzo Fernández|Аргентина|ПЗ|2001|Действующий|Ривер Плейт,Дефенса и Хустисия,Бенфика,Челси|АПЛ
+Мойсес Кайседо|Moisés Caicedo|Эквадор|ПЗ|2001|Действующий|Индепендьенте дель Валье,Брайтон,Челси|АПЛ
+Джейдон Санчо|Jadon Sancho|Англия|НАП|2000|Действующий|Боруссия Дортмунд,Манчестер Юнайтед,Челси,Астон Вилла|Бундеслига
+Мохамед Салах|Mohamed Salah|Египет|НАП|1992|Действующий|Базель,Челси,Фиорентина,Рома,Ливерпуль|АПЛ
+Вирджил ван Дейк|Virgil van Dijk|Нидерланды|ЗАЩ|1991|Действующий|Гронинген,Селтик,Саутгемптон,Ливерпуль|АПЛ
+Алиссон Бекер|Alisson Becker|Бразилия|ВРТ|1992|Действующий|Интернасьонал,Рома,Ливерпуль|АПЛ
+Трент Александер-Арнольд|Trent Alexander-Arnold|Англия|ЗАЩ|1998|Действующий|Ливерпуль,Реал Мадрид|Ла Лига
+Эндрю Робертсон|Andrew Robertson|Шотландия|ЗАЩ|1994|Действующий|Куинз Парк,Данди Юнайтед,Халл Сити,Ливерпуль|АПЛ
+Садио Мане|Sadio Mané|Сенегал|НАП|1992|2010-е|Мец,Ред Булл Зальцбург,Саутгемптон,Ливерпуль,Бавария,Аль-Наср|АПЛ
+Роберто Фирмино|Roberto Firmino|Бразилия|НАП|1991|2010-е|Фигейренсе,Хоффенхайм,Ливерпуль,Аль-Ахли|АПЛ
+Филиппе Коутиньо|Philippe Coutinho|Бразилия|ПЗ|1992|2010-е|Васко да Гама,Интер,Эспаньол,Ливерпуль,Барселона,Бавария,Астон Вилла|АПЛ
+Луис Диас|Luis Díaz|Колумбия|НАП|1997|Действующий|Барранкилья,Хуниор,Порту,Ливерпуль,Бавария|АПЛ
+Диогу Жота|Diogo Jota|Португалия|НАП|1996|Действующий|Пасуш де Феррейра,Порту,Вулверхэмптон,Ливерпуль|АПЛ
+Дарвин Нуньес|Darwin Núñez|Уругвай|НАП|1999|Действующий|Пеньяроль,Альмерия,Бенфика,Ливерпуль,Аль-Хиляль|АПЛ
+Коди Гакпо|Cody Gakpo|Нидерланды|НАП|1999|Действующий|ПСВ,Ливерпуль|АПЛ
+Доминик Собослаи|Dominik Szoboszlai|Венгрия|ПЗ|2000|Действующий|Лиферинг,Ред Булл Зальцбург,РБ Лейпциг,Ливерпуль|АПЛ
+Алексис Мак Аллистер|Alexis Mac Allister|Аргентина|ПЗ|1998|Действующий|Архентинос Хуниорс,Бока Хуниорс,Брайтон,Ливерпуль|АПЛ
+Флориан Вирц|Florian Wirtz|Германия|ПЗ|2003|Действующий|Байер,Ливерпуль|АПЛ
+Джереми Фримпонг|Jeremie Frimpong|Нидерланды|ЗАЩ|2000|Действующий|Селтик,Байер,Ливерпуль|АПЛ
+Бруну Фернандеш|Bruno Fernandes|Португалия|ПЗ|1994|Действующий|Новара,Удинезе,Сампдория,Спортинг,Манчестер Юнайтед|АПЛ
+Маркус Рэшфорд|Marcus Rashford|Англия|НАП|1997|Действующий|Манчестер Юнайтед,Астон Вилла,Барселона|АПЛ
+Каземиро|Casemiro|Бразилия|ПЗ|1992|Действующий|Сан-Паулу,Реал Мадрид,Порту,Манчестер Юнайтед|Ла Лига
+Лисандро Мартинес|Lisandro Martínez|Аргентина|ЗАЩ|1998|Действующий|Ньюэллс Олд Бойз,Дефенса и Хустисия,Аякс,Манчестер Юнайтед|АПЛ
+Андре Онана|André Onana|Камерун|ВРТ|1996|Действующий|Аякс,Интер,Манчестер Юнайтед,Трабзонспор|Эредивизи
+Алехандро Гарначо|Alejandro Garnacho|Аргентина|НАП|2004|Действующий|Манчестер Юнайтед,Челси,Астон Вилла|АПЛ
+Расмус Хёйлунн|Rasmus Højlund|Дания|НАП|2003|Действующий|Копенгаген,Штурм,Аталанта,Манчестер Юнайтед,Наполи|АПЛ
+Маттейс де Лигт|Matthijs de Ligt|Нидерланды|ЗАЩ|1999|Действующий|Аякс,Ювентус,Бавария,Манчестер Юнайтед|АПЛ
+Скотт Мактоминей|Scott McTominay|Шотландия|ПЗ|1996|Действующий|Манчестер Юнайтед,Наполи|Серия А
+Матеус Кунья|Matheus Cunha|Бразилия|НАП|1999|Действующий|Сьон,РБ Лейпциг,Герта,Атлетико Мадрид,Вулверхэмптон,Манчестер Юнайтед|АПЛ
+Брайан Мбемо|Bryan Mbeumo|Камерун|НАП|1999|Действующий|Труа,Брентфорд,Манчестер Юнайтед|АПЛ
+Беньямин Шешко|Benjamin Šeško|Словения|НАП|2003|Действующий|Лиферинг,Ред Булл Зальцбург,РБ Лейпциг,Манчестер Юнайтед|АПЛ
+Джеррод Боуэн|Jarrod Bowen|Англия|НАП|1996|Действующий|Херефорд,Халл Сити,Вест Хэм|АПЛ
+Лукас Пакета|Lucas Paquetá|Бразилия|ПЗ|1997|Действующий|Фламенго,Милан,Лион,Вест Хэм|АПЛ
+Мохаммед Кудус|Mohammed Kudus|Гана|ПЗ|2000|Действующий|Норшелланн,Аякс,Вест Хэм,Тоттенхэм|АПЛ
+Уилфрид Заа|Wilfried Zaha|Кот-д'Ивуар|НАП|1992|2010-е|Кристал Пэлас,Манчестер Юнайтед,Кардифф Сити,Галатасарай,Лион,Шарлотт|АПЛ
+Майкл Олисе|Michael Olise|Франция|НАП|2001|Действующий|Рединг,Кристал Пэлас,Бавария|Бундеслига
+Александар Митрович|Aleksandar Mitrović|Сербия|НАП|1994|Действующий|Партизан,Андерлехт,Ньюкасл Юнайтед,Фулхэм,Аль-Хиляль|АПЛ
+Бернд Лено|Bernd Leno|Германия|ВРТ|1992|Действующий|Штутгарт,Байер,Арсенал,Фулхэм|АПЛ
+Илья Забарный|Ilya Zabarnyi|Украина|ЗАЩ|2002|Действующий|Динамо Киев,Борнмут,ПСЖ|Лига 1
+Дин Хёйсен|Dean Huijsen|Испания|ЗАЩ|2005|Действующий|Ювентус,Рома,Борнмут,Реал Мадрид|Ла Лига
+Лионель Месси|Lionel Messi|Аргентина|НАП|1987|2010-е|Барселона,ПСЖ,Интер Майами|Ла Лига
+Криштиану Роналду|Cristiano Ronaldo|Португалия|НАП|1985|2010-е|Спортинг,Манчестер Юнайтед,Реал Мадрид,Ювентус,Аль-Наср|Ла Лига
+Неймар|Neymar Jr|Бразилия|НАП|1992|2010-е|Сантос,Барселона,ПСЖ,Аль-Хиляль|Ла Лига
+Луис Суарес|Luis Suárez|Уругвай|НАП|1987|2010-е|Насьональ,Гронинген,Аякс,Ливерпуль,Барселона,Атлетико Мадрид,Гремио,Интер Майами|Ла Лига
+Хави|Xavi Hernández|Испания|ПЗ|1980|2000-е|Барселона,Аль-Садд|Ла Лига
+Андрес Иньеста|Andrés Iniesta|Испания|ПЗ|1984|2010-е|Барселона,Виссел Кобе,Эмирейтс|Ла Лига
+Серхио Бускетс|Sergio Busquets|Испания|ПЗ|1988|2010-е|Барселона,Интер Майами|Ла Лига
+Карлес Пуйоль|Carles Puyol|Испания|ЗАЩ|1978|2000-е|Барселона|Ла Лига
+Жерар Пике|Gerard Piqué|Испания|ЗАЩ|1987|2010-е|Манчестер Юнайтед,Сарагоса,Барселона|Ла Лига
+Жорди Альба|Jordi Alba|Испания|ЗАЩ|1989|2010-е|Валенсия,Барселона,Интер Майами|Ла Лига
+Дани Алвес|Dani Alves|Бразилия|ЗАЩ|1983|2010-е|Севилья,Барселона,Ювентус,ПСЖ,Сан-Паулу|Ла Лига
+Роналдиньо|Ronaldinho|Бразилия|НАП|1980|2000-е|Гремио,ПСЖ,Барселона,Милан,Фламенго,Атлетико Минейро|Ла Лига
+Ривалдо|Rivaldo|Бразилия|ПЗ|1972|1990-е|Коринтианс,Палмейрас,Депортиво,Барселона,Милан,Олимпиакос|Ла Лига
+Ромарио|Romário|Бразилия|НАП|1966|1990-е|Васко да Гама,ПСВ,Барселона,Фламенго,Валенсия,Флуминенсе|Ла Лига
+Роналдо|Ronaldo Nazário|Бразилия|НАП|1976|1990-е|Крузейро,ПСВ,Барселона,Интер,Реал Мадрид,Милан,Коринтианс|Ла Лига
+Самуэль Это'о|Samuel Eto'o|Камерун|НАП|1981|2000-е|Реал Мадрид,Мальорка,Барселона,Интер,Анжи,Челси,Эвертон,Сампдория|Ла Лига
+Деку|Deco|Португалия|ПЗ|1977|2000-е|Порту,Барселона,Челси,Флуминенсе|Ла Лига
+Давид Вилья|David Villa|Испания|НАП|1981|2010-е|Спортинг Хихон,Сарагоса,Валенсия,Барселона,Атлетико Мадрид,Нью-Йорк Сити,Виссел Кобе|Ла Лига
+Сеск Фабрегас|Cesc Fàbregas|Испания|ПЗ|1987|2010-е|Арсенал,Барселона,Челси,Монако,Комо|АПЛ
+Виктор Вальдес|Víctor Valdés|Испания|ВРТ|1982|2000-е|Барселона,Манчестер Юнайтед,Стандард,Мидлсбро|Ла Лига
+Христо Стоичков|Hristo Stoichkov|Болгария|НАП|1966|1990-е|ЦСКА София,Барселона,Парма,Чикаго Файр|Ла Лига
+Микаэль Лаудруп|Michael Laudrup|Дания|ПЗ|1964|1990-е|Брондбю,Лацио,Ювентус,Барселона,Реал Мадрид,Виссел Кобе,Аякс|Ла Лига
+Рональд Куман|Ronald Koeman|Нидерланды|ЗАЩ|1963|1990-е|Гронинген,Аякс,ПСВ,Барселона,Фейеноорд|Ла Лига
+Луис Энрике|Luis Enrique|Испания|ПЗ|1970|1990-е|Спортинг Хихон,Реал Мадрид,Барселона|Ла Лига
+Хосеп Гвардиола|Pep Guardiola|Испания|ПЗ|1971|1990-е|Барселона,Брешиа,Рома,Аль-Ахли,Дорадос|Ла Лига
+Иван Ракитич|Ivan Rakitić|Хорватия|ПЗ|1988|2010-е|Базель,Шальке 04,Севилья,Барселона,Аль-Шабаб,Хайдук|Ла Лига
+Марк-Андре тер Стеген|Marc-André ter Stegen|Германия|ВРТ|1992|Действующий|Боруссия Мёнхенгладбах,Барселона|Ла Лига
+Усман Дембеле|Ousmane Dembélé|Франция|НАП|1997|Действующий|Ренн,Боруссия Дортмунд,Барселона,ПСЖ|Лига 1
+Френки де Йонг|Frenkie de Jong|Нидерланды|ПЗ|1997|Действующий|Виллем II,Аякс,Барселона|Ла Лига
+Педри|Pedri|Испания|ПЗ|2002|Действующий|Лас-Пальмас,Барселона|Ла Лига
+Гави|Gavi|Испания|ПЗ|2004|Действующий|Барселона|Ла Лига
+Ламин Ямаль|Lamine Yamal|Испания|НАП|2007|Действующий|Барселона|Ла Лига
+Роберт Левандовски|Robert Lewandowski|Польша|НАП|1988|2010-е|Лех,Боруссия Дортмунд,Бавария,Барселона|Бундеслига
+Рафинья|Raphinha|Бразилия|НАП|1996|Действующий|Витория Гимарайнш,Спортинг,Ренн,Лидс Юнайтед,Барселона|Ла Лига
+Жюль Кунде|Jules Koundé|Франция|ЗАЩ|1998|Действующий|Бордо,Севилья,Барселона|Ла Лига
+Рональд Араухо|Ronald Araújo|Уругвай|ЗАЩ|1999|Действующий|Рентистас,Бостон Ривер,Барселона|Ла Лига
+Дани Ольмо|Dani Olmo|Испания|ПЗ|1998|Действующий|Динамо Загреб,РБ Лейпциг,Барселона|Ла Лига
+Зинедин Зидан|Zinedine Zidane|Франция|ПЗ|1972|2000-е|Канн,Бордо,Ювентус,Реал Мадрид|Ла Лига
+Рауль|Raúl González|Испания|НАП|1977|2000-е|Реал Мадрид,Шальке 04,Аль-Садд,Нью-Йорк Космос|Ла Лига
+Икер Касильяс|Iker Casillas|Испания|ВРТ|1981|2000-е|Реал Мадрид,Порту|Ла Лига
+Роберто Карлос|Roberto Carlos|Бразилия|ЗАЩ|1973|2000-е|Палмейрас,Интер,Реал Мадрид,Фенербахче,Коринтианс,Анжи|Ла Лига
+Луиш Фигу|Luís Figo|Португалия|ПЗ|1972|2000-е|Спортинг,Барселона,Реал Мадрид,Интер|Ла Лига
+Гути|Guti|Испания|ПЗ|1976|2000-е|Реал Мадрид,Бешикташ|Ла Лига
+Фернандо Йерро|Fernando Hierro|Испания|ЗАЩ|1968|1990-е|Вальядолид,Реал Мадрид,Аль-Райян,Болтон|Ла Лига
+Фернандо Морьентес|Fernando Morientes|Испания|НАП|1976|2000-е|Сарагоса,Реал Мадрид,Монако,Ливерпуль,Валенсия,Марсель|Ла Лига
+Давор Шукер|Davor Šuker|Хорватия|НАП|1968|1990-е|Осиек,Динамо Загреб,Севилья,Реал Мадрид,Арсенал,Вест Хэм,Мюнхен 1860|Ла Лига
+Кларенс Зеедорф|Clarence Seedorf|Нидерланды|ПЗ|1976|2000-е|Аякс,Сампдория,Реал Мадрид,Интер,Милан,Ботафого|Серия А
+Гонсало Игуаин|Gonzalo Higuaín|Аргентина|НАП|1987|2010-е|Ривер Плейт,Реал Мадрид,Наполи,Ювентус,Милан,Челси,Интер Майами|Серия А
+Карим Бензема|Karim Benzema|Франция|НАП|1987|2010-е|Лион,Реал Мадрид,Аль-Иттихад|Ла Лига
+Серхио Рамос|Sergio Ramos|Испания|ЗАЩ|1986|2010-е|Севилья,Реал Мадрид,ПСЖ,Монтеррей|Ла Лига
+Марсело|Marcelo|Бразилия|ЗАЩ|1988|2010-е|Флуминенсе,Реал Мадрид,Олимпиакос|Ла Лига
+Пепе|Pepe|Португалия|ЗАЩ|1983|2010-е|Маритиму,Порту,Реал Мадрид,Бешикташ|Ла Лига
+Тони Кроос|Toni Kroos|Германия|ПЗ|1990|2010-е|Бавария,Байер,Реал Мадрид|Ла Лига
+Иско|Isco|Испания|ПЗ|1992|2010-е|Валенсия,Малага,Реал Мадрид,Севилья,Реал Бетис|Ла Лига
+Рафаэль Варан|Raphaël Varane|Франция|ЗАЩ|1993|2010-е|Ланс,Реал Мадрид,Манчестер Юнайтед,Комо|Ла Лига
+Дани Карвахаль|Dani Carvajal|Испания|ЗАЩ|1992|Действующий|Байер,Реал Мадрид|Ла Лига
+Тибо Куртуа|Thibaut Courtois|Бельгия|ВРТ|1992|Действующий|Генк,Челси,Атлетико Мадрид,Реал Мадрид|Ла Лига
+Килиан Мбаппе|Kylian Mbappé|Франция|НАП|1998|Действующий|Монако,ПСЖ,Реал Мадрид|Ла Лига
+Джуд Беллингем|Jude Bellingham|Англия|ПЗ|2003|Действующий|Бирмингем,Боруссия Дортмунд,Реал Мадрид|Ла Лига
+Винисиус Жуниор|Vinícius Júnior|Бразилия|НАП|2000|Действующий|Фламенго,Реал Мадрид|Ла Лига
+Родриго|Rodrygo|Бразилия|НАП|2001|Действующий|Сантос,Реал Мадрид|Ла Лига
+Федерико Вальверде|Federico Valverde|Уругвай|ПЗ|1998|Действующий|Пеньяроль,Депортиво,Реал Мадрид|Ла Лига
+Орельен Тчуамени|Aurélien Tchouaméni|Франция|ПЗ|2000|Действующий|Бордо,Монако,Реал Мадрид|Лига 1
+Эдуарду Камавинга|Eduardo Camavinga|Франция|ПЗ|2002|Действующий|Ренн,Реал Мадрид|Ла Лига
+Эдер Милитао|Éder Militão|Бразилия|ЗАЩ|1998|Действующий|Сан-Паулу,Порту,Реал Мадрид|Ла Лига
+Давид Алаба|David Alaba|Австрия|ЗАЩ|1992|Действующий|Бавария,Хоффенхайм,Реал Мадрид|Бундеслига
+Арда Гюлер|Arda Güler|Турция|ПЗ|2005|Действующий|Фенербахче,Реал Мадрид|Ла Лига
+Эндрик|Endrick|Бразилия|НАП|2006|Действующий|Палмейрас,Реал Мадрид|Ла Лига
+Андрей Лунин|Andriy Lunin|Украина|ВРТ|1999|Действующий|Днепр,Заря,Реал Мадрид,Леганес,Вальядолид,Реал Овьедо|Ла Лига
+Антуан Гризманн|Antoine Griezmann|Франция|НАП|1991|2010-е|Реал Сосьедад,Атлетико Мадрид,Барселона|Ла Лига
+Ян Облак|Jan Oblak|Словения|ВРТ|1993|Действующий|Олимпия Любляна,Бенфика,Риу Аве,Атлетико Мадрид|Ла Лига
+Коке|Koke|Испания|ПЗ|1992|Действующий|Атлетико Мадрид|Ла Лига
+Диего Годин|Diego Godín|Уругвай|ЗАЩ|1986|2010-е|Серро,Насьональ,Вильярреал,Атлетико Мадрид,Интер,Кальяри,Атлетико Минейро,Велес Сарсфилд|Ла Лига
+Радамель Фалькао|Radamel Falcao|Колумбия|НАП|1986|2010-е|Ривер Плейт,Порту,Атлетико Мадрид,Монако,Манчестер Юнайтед,Челси,Галатасарай,Райо Вальекано,Мильонариос|Ла Лига
+Диего Форлан|Diego Forlán|Уругвай|НАП|1979|2000-е|Индепендьенте,Манчестер Юнайтед,Вильярреал,Атлетико Мадрид,Интер,Интернасьонал|Ла Лига
+Хулиан Альварес|Julián Álvarez|Аргентина|НАП|2000|Действующий|Ривер Плейт,Манчестер Сити,Атлетико Мадрид|Ла Лига
+Альваро Мората|Álvaro Morata|Испания|НАП|1992|Действующий|Реал Мадрид,Ювентус,Челси,Атлетико Мадрид,Милан,Галатасарай,Комо|Серия А
+Нико Уильямс|Nico Williams|Испания|НАП|2002|Действующий|Атлетик Бильбао|Ла Лига
+Паоло Мальдини|Paolo Maldini|Италия|ЗАЩ|1968|1990-е|Милан|Серия А
+Роберто Баджо|Roberto Baggio|Италия|НАП|1967|1990-е|Виченца,Фиорентина,Ювентус,Милан,Болонья,Интер,Брешиа|Серия А
+Алессандро Дель Пьеро|Alessandro Del Piero|Италия|НАП|1974|2000-е|Падова,Ювентус,Сидней|Серия А
+Франческо Тотти|Francesco Totti|Италия|НАП|1976|2000-е|Рома|Серия А
+Даниеле Де Росси|Daniele De Rossi|Италия|ПЗ|1983|2010-е|Рома,Бока Хуниорс|Серия А
+Андреа Пирло|Andrea Pirlo|Италия|ПЗ|1979|2000-е|Брешиа,Интер,Реджина,Милан,Ювентус,Нью-Йорк Сити|Серия А
+Дженнаро Гаттузо|Gennaro Gattuso|Италия|ПЗ|1978|2000-е|Перуджа,Рейнджерс,Салернитана,Милан,Сьон|Серия А
+Джанлуиджи Буффон|Gianluigi Buffon|Италия|ВРТ|1978|2000-е|Парма,Ювентус,ПСЖ|Серия А
+Фабио Каннаваро|Fabio Cannavaro|Италия|ЗАЩ|1973|2000-е|Наполи,Парма,Интер,Ювентус,Реал Мадрид,Аль-Ахли|Серия А
+Алессандро Неста|Alessandro Nesta|Италия|ЗАЩ|1976|2000-е|Лацио,Милан,Монреаль Импакт|Серия А
+Филиппо Индзаги|Filippo Inzaghi|Италия|НАП|1973|2000-е|Парма,Аталанта,Ювентус,Милан|Серия А
+Кристиан Вьери|Christian Vieri|Италия|НАП|1973|2000-е|Торино,Аталанта,Ювентус,Атлетико Мадрид,Лацио,Интер,Милан,Монако,Фиорентина|Серия А
+Лука Тони|Luca Toni|Италия|НАП|1977|2000-е|Брешиа,Палермо,Фиорентина,Бавария,Рома,Дженоа,Ювентус,Верона|Серия А
+Антонио Ди Натале|Antonio Di Natale|Италия|НАП|1977|2010-е|Эмполи,Удинезе|Серия А
+Кака|Kaká|Бразилия|ПЗ|1982|2000-е|Сан-Паулу,Милан,Реал Мадрид,Орландо Сити|Серия А
+Кафу|Cafu|Бразилия|ЗАЩ|1970|2000-е|Сан-Паулу,Сарагоса,Палмейрас,Рома,Милан|Серия А
+Андрей Шевченко|Andriy Shevchenko|Украина|НАП|1976|2000-е|Динамо Киев,Милан,Челси|Серия А
+Павел Недвед|Pavel Nedvěd|Чехия|ПЗ|1972|2000-е|Спарта Прага,Лацио,Ювентус|Серия А
+Давид Трезеге|David Trezeguet|Франция|НАП|1977|2000-е|Монако,Ювентус,Эркулес,Ривер Плейт,Ньюэллс Олд Бойз|Серия А
+Джорджо Кьеллини|Giorgio Chiellini|Италия|ЗАЩ|1984|2010-е|Ливорно,Фиорентина,Ювентус,Лос-Анджелес|Серия А
+Леонардо Бонуччи|Leonardo Bonucci|Италия|ЗАЩ|1987|2010-е|Интер,Тревизо,Пиза,Бари,Ювентус,Милан,Унион Берлин,Фенербахче|Серия А
+Клаудио Маркизио|Claudio Marchisio|Италия|ПЗ|1986|2010-е|Ювентус,Эмполи,Зенит|Серия А
+Артуро Видаль|Arturo Vidal|Чили|ПЗ|1987|2010-е|Коло-Коло,Байер,Ювентус,Бавария,Барселона,Интер,Фламенго,Атлетико Паранаэнсе|Серия А
+Миралем Пьянич|Miralem Pjanić|Босния|ПЗ|1990|2010-е|Мец,Лион,Рома,Ювентус,Барселона,Бешикташ,Шарджа,ЦСКА Москва|Серия А
+Марио Манджукич|Mario Mandžukić|Хорватия|НАП|1986|2010-е|Загреб,Динамо Загреб,Вольфсбург,Бавария,Атлетико Мадрид,Ювентус,Аль-Духаиль,Милан|Серия А
+Федерико Кьеза|Federico Chiesa|Италия|НАП|1997|Действующий|Фиорентина,Ювентус,Ливерпуль|Серия А
+Душан Влахович|Dusan Vlahović|Сербия|НАП|2000|Действующий|Партизан,Фиорентина,Ювентус|Серия А
+Кенан Йылдыз|Kenan Yıldız|Турция|НАП|2005|Действующий|Ювентус|Серия А
+Адриано|Adriano|Бразилия|НАП|1982|2000-е|Фламенго,Интер,Фиорентина,Парма,Сан-Паулу,Рома,Коринтианс|Серия А
+Хавьер Дзанетти|Javier Zanetti|Аргентина|ЗАЩ|1973|2000-е|Банфилд,Интер|Серия А
+Диего Милито|Diego Milito|Аргентина|НАП|1979|2010-е|Расинг Авельянеда,Дженоа,Сарагоса,Интер|Серия А
+Эстебан Камбьяссо|Esteban Cambiasso|Аргентина|ПЗ|1980|2000-е|Индепендьенте,Ривер Плейт,Реал Мадрид,Интер,Лестер Сити,Олимпиакос|Серия А
+Майкон|Maicon|Бразилия|ЗАЩ|1981|2000-е|Крузейро,Монако,Интер,Манчестер Сити,Рома|Серия А
+Деян Станкович|Dejan Stanković|Сербия|ПЗ|1978|2000-е|Црвена Звезда,Лацио,Интер|Серия А
+Лаутаро Мартинес|Lautaro Martínez|Аргентина|НАП|1997|Действующий|Расинг Авельянеда,Интер|Серия А
+Николо Барелла|Nicolò Barella|Италия|ПЗ|1997|Действующий|Кальяри,Комо,Интер|Серия А
+Алессандро Бастони|Alessandro Bastoni|Италия|ЗАЩ|1999|Действующий|Аталанта,Парма,Интер|Серия А
+Федерико Димарко|Federico Dimarco|Италия|ЗАЩ|1997|Действующий|Интер,Асколи,Эмполи,Сьон,Парма,Верона|Серия А
+Маркус Тюрам|Marcus Thuram|Франция|НАП|1997|Действующий|Сошо,Генгам,Боруссия Мёнхенгладбах,Интер|Серия А
+Хакан Чалханоглу|Hakan Çalhanoğlu|Турция|ПЗ|1994|Действующий|Карлсруэ,Гамбург,Байер,Милан,Интер|Серия А
+Янн Зоммер|Yann Sommer|Швейцария|ВРТ|1988|Действующий|Базель,Грассхоппер,Боруссия Мёнхенгладбах,Бавария,Интер|Серия А
+Генрих Мхитарян|Henrikh Mkhitaryan|Армения|ПЗ|1989|Действующий|Пюник,Металлург Донецк,Шахтёр Донецк,Боруссия Дортмунд,Манчестер Юнайтед,Арсенал,Рома,Интер|Серия А
+Рафаэл Леан|Rafael Leão|Португалия|НАП|1999|Действующий|Спортинг,Лилль,Милан|Серия А
+Тео Эрнандес|Theo Hernández|Франция|ЗАЩ|1997|Действующий|Атлетико Мадрид,Алавес,Реал Мадрид,Реал Сосьедад,Милан,Аль-Хиляль|Серия А
+Майк Меньян|Mike Maignan|Франция|ВРТ|1995|Действующий|ПСЖ,Лилль,Милан|Серия А
+Кристиан Пулишич|Christian Pulisic|США|НАП|1998|Действующий|Боруссия Дортмунд,Челси,Милан|Серия А
+Марек Гамшик|Marek Hamšík|Словакия|ПЗ|1987|2010-е|Слован Братислава,Брешиа,Наполи,Далянь Про,Гётеборг,Трабзонспор|Серия А
+Дрис Мертенс|Dries Mertens|Бельгия|НАП|1987|2010-е|АГОВВ,Утрехт,ПСВ,Наполи,Галатасарай|Серия А
+Калиду Кулибали|Kalidou Koulibaly|Сенегал|ЗАЩ|1991|2010-е|Мец,Генк,Наполи,Челси,Аль-Хиляль|Серия А
+Эдинсон Кавани|Edinson Cavani|Уругвай|НАП|1987|2010-е|Данубио,Палермо,Наполи,ПСЖ,Манчестер Юнайтед,Валенсия,Бока Хуниорс|Лига 1
+Виктор Осимхен|Victor Osimhen|Нигерия|НАП|1998|Действующий|Вольфсбург,Шарлеруа,Лилль,Наполи,Галатасарай|Серия А
+Хвича Кварацхелия|Khvicha Kvaratskhelia|Грузия|НАП|2001|Действующий|Динамо Тбилиси,Локомотив Москва,Рубин,Динамо Батуми,Наполи,ПСЖ|Лига 1
+Пауло Дибала|Paulo Dybala|Аргентина|НАП|1993|Действующий|Институто,Палермо,Ювентус,Рома|Серия А
+Чиро Иммобиле|Ciro Immobile|Италия|НАП|1990|2010-е|Ювентус,Пескара,Дженоа,Торино,Боруссия Дортмунд,Севилья,Лацио,Бешикташ,Болонья|Серия А
+Сергей Милинкович-Савич|Sergej Milinković-Savić|Сербия|ПЗ|1995|Действующий|Войводина,Генк,Лацио,Аль-Хиляль|Серия А
+Мирослав Клозе|Miroslav Klose|Германия|НАП|1978|2000-е|Кайзерслаутерн,Вердер,Бавария,Лацио|Бундеслига
+Адемола Лукман|Ademola Lookman|Нигерия|НАП|1997|Действующий|Чарльтон,Эвертон,РБ Лейпциг,Фулхэм,Лестер Сити,Аталанта|Серия А
+Мануэль Нойер|Manuel Neuer|Германия|ВРТ|1986|2010-е|Шальке 04,Бавария|Бундеслига
+Томас Мюллер|Thomas Müller|Германия|НАП|1989|2010-е|Бавария|Бундеслига
+Филипп Лам|Philipp Lahm|Германия|ЗАЩ|1983|2010-е|Бавария,Штутгарт|Бундеслига
+Бастиан Швайнштайгер|Bastian Schweinsteiger|Германия|ПЗ|1984|2010-е|Бавария,Манчестер Юнайтед,Чикаго Файр|Бундеслига
+Арьен Роббен|Arjen Robben|Нидерланды|НАП|1984|2010-е|Гронинген,ПСВ,Челси,Реал Мадрид,Бавария|Бундеслига
+Франк Рибери|Franck Ribéry|Франция|НАП|1983|2010-е|Мец,Галатасарай,Марсель,Бавария,Фиорентина,Салернитана|Бундеслига
+Матс Хуммельс|Mats Hummels|Германия|ЗАЩ|1988|2010-е|Бавария,Боруссия Дортмунд,Рома|Бундеслига
+Йозуа Киммих|Joshua Kimmich|Германия|ПЗ|1995|Действующий|РБ Лейпциг,Бавария|Бундеслига
+Джамал Мусиала|Jamal Musiala|Германия|ПЗ|2003|Действующий|Бавария|Бундеслига
+Альфонсо Дэвис|Alphonso Davies|Канада|ЗАЩ|2000|Действующий|Ванкувер Уайткэпс,Бавария|Бундеслига
+Марко Ройс|Marco Reus|Германия|ПЗ|1989|2010-е|Боруссия Мёнхенгладбах,Боруссия Дортмунд,Лос-Анджелес Гэлакси|Бундеслига
+Илкай Гюндоган|İlkay Gündoğan|Германия|ПЗ|1990|Действующий|Нюрнберг,Боруссия Дортмунд,Манчестер Сити,Барселона|Бундеслига
+Юлиан Брандт|Julian Brandt|Германия|ПЗ|1996|Действующий|Байер,Боруссия Дортмунд|Бундеслига
+Карим Адейеми|Karim Adeyemi|Германия|НАП|2002|Действующий|Ред Булл Зальцбург,Боруссия Дортмунд|Бундеслига
+Серу Гирасси|Serhou Guirassy|Гвинея|НАП|1996|Действующий|Лаваль,Лилль,Осер,Кёльн,Амьен,Ренн,Штутгарт,Боруссия Дортмунд|Бундеслига
+Дайо Упамекано|Dayot Upamecano|Франция|ЗАЩ|1998|Действующий|Лиферинг,Ред Булл Зальцбург,РБ Лейпциг,Бавария|Бундеслига
+Ким Мин Джэ|Kim Min-jae|Южная Корея|ЗАЩ|1996|Действующий|Чонбук Хёндэ Моторс,Бэйцзин Гоань,Фенербахче,Наполи,Бавария|Бундеслига
+Златан Ибрагимович|Zlatan Ibrahimović|Швеция|НАП|1981|2010-е|Мальмё,Аякс,Ювентус,Интер,Барселона,Милан,ПСЖ,Манчестер Юнайтед,Лос-Анджелес Гэлакси|Лига 1
+Тиагу Силва|Thiago Silva|Бразилия|ЗАЩ|1984|2010-е|Жувентуде,Динамо Москва,Флуминенсе,Милан,ПСЖ,Челси|Лига 1
+Марко Верратти|Marco Verratti|Италия|ПЗ|1992|2010-е|Пескара,ПСЖ,Аль-Араби|Лига 1
+Маркиньос|Marquinhos|Бразилия|ЗАЩ|1994|Действующий|Коринтианс,Рома,ПСЖ|Лига 1
+Анхель Ди Мария|Ángel Di María|Аргентина|НАП|1988|2010-е|Росарио Сентраль,Бенфика,Реал Мадрид,Манчестер Юнайтед,ПСЖ,Ювентус|Лига 1
+Ашраф Хакими|Achraf Hakimi|Марокко|ЗАЩ|1998|Действующий|Реал Мадрид,Боруссия Дортмунд,Интер,ПСЖ|Лига 1
+Витинья|Vitinha|Португалия|ПЗ|2000|Действующий|Порту,Вулверхэмптон,ПСЖ|Лига 1
+Жуан Невеш|João Neves|Португалия|ПЗ|2004|Действующий|Бенфика,ПСЖ|Лига 1
+Брэдли Баркола|Bradley Barcola|Франция|НАП|2002|Действующий|Лион,ПСЖ|Лига 1
+Дезире Дуэ|Désiré Doué|Франция|ПЗ|2005|Действующий|Ренн,ПСЖ|Лига 1
+Матвей Сафонов|Matvey Safonov|Россия|ВРТ|1999|Действующий|Краснодар,ПСЖ|РПЛ
+Александр Головин|Aleksandr Golovin|Россия|ПЗ|1996|Действующий|ЦСКА Москва,Монако|Лига 1
+Жуниньо Пернамбукано|Juninho Pernambucano|Бразилия|ПЗ|1975|2000-е|Спорт Ресифи,Васко да Гама,Лион,Аль-Гарафа,Нью-Йорк Ред Буллз|Лига 1
+Александр Ляказетт|Alexandre Lacazette|Франция|НАП|1991|Действующий|Лион,Арсенал|Лига 1
+Пьер-Эмерик Обамеянг|Pierre-Emerick Aubameyang|Габон|НАП|1989|2010-е|Милан,Дижон,Лилль,Монако,Сент-Этьен,Боруссия Дортмунд,Арсенал,Барселона,Челси,Марсель,Аль-Кадисия|Бундеслига
+Игорь Акинфеев|Igor Akinfeev|Россия|ВРТ|1986|Действующий|ЦСКА Москва|РПЛ
+Юрий Жирков|Yuri Zhirkov|Россия|ЗАЩ|1983|2000-е|Спартак Тамбов,ЦСКА Москва,Челси,Анжи,Динамо Москва,Зенит,Химки|РПЛ
+Александр Кержаков|Alexander Kerzhakov|Россия|НАП|1982|2000-е|Зенит,Севилья,Динамо Москва,Цюрих|РПЛ
+Роман Павлюченко|Roman Pavlyuchenko|Россия|НАП|1981|2000-е|Ротор,Спартак Москва,Тоттенхэм,Локомотив Москва,Кубань,Урал|РПЛ
+Сергей Игнашевич|Sergei Ignashevich|Россия|ЗАЩ|1979|2000-е|Крылья Советов,Локомотив Москва,ЦСКА Москва|РПЛ
+Василий Березуцкий|Vasili Berezutski|Россия|ЗАЩ|1982|2000-е|Торпедо-ЗИЛ,ЦСКА Москва|РПЛ
+Алексей Березуцкий|Aleksei Berezutski|Россия|ЗАЩ|1982|2000-е|Торпедо-ЗИЛ,Черноморец,ЦСКА Москва|РПЛ
+Егор Титов|Egor Titov|Россия|ПЗ|1976|2000-е|Спартак Москва,Химки|РПЛ
+Дмитрий Аленичев|Dmitri Alenichev|Россия|ПЗ|1972|2000-е|Локомотив Москва,Спартак Москва,Рома,Перуджа,Порту|РПЛ
+Александр Мостовой|Aleksandr Mostovoi|Россия|ПЗ|1968|1990-е|Спартак Москва,Бенфика,Кан,Страсбур,Сельта,Алавес|Ла Лига
+Валерий Карпин|Valery Karpin|Россия|ПЗ|1969|1990-е|ЦСКА Москва,Спартак Москва,Реал Сосьедад,Валенсия,Сельта|Ла Лига
+Сергей Семак|Sergei Semak|Россия|ПЗ|1976|2000-е|ЦСКА Москва,ПСЖ,Москва,Рубин,Зенит|РПЛ
+Алан Дзагоев|Alan Dzagoev|Россия|ПЗ|1990|2010-е|ЦСКА Москва,Рубин,Ламия|РПЛ
+Артём Дзюба|Artem Dzyuba|Россия|НАП|1988|2010-е|Спартак Москва,Томь,Ростов,Зенит,Арсенал Тула,Адана Демирспор,Локомотив Москва,Акрон|РПЛ
+Фёдор Смолов|Fyodor Smolov|Россия|НАП|1990|2010-е|Динамо Москва,Фейеноорд,Анжи,Урал,Краснодар,Локомотив Москва,Сельта|РПЛ
+Александр Кокорин|Aleksandr Kokorin|Россия|НАП|1991|2010-е|Динамо Москва,Анжи,Зенит,Сочи,Спартак Москва,Фиорентина,Арис Лимасол|РПЛ
+Денис Черышев|Denis Cheryshev|Россия|ПЗ|1990|2010-е|Реал Мадрид,Севилья,Вильярреал,Валенсия,Венеция,Паниониос|Ла Лига
+Марио Фернандес|Mário Fernandes|Россия|ЗАЩ|1990|2010-е|Гремио,ЦСКА Москва,Интернасьонал,Зенит|РПЛ
+Алексей Миранчук|Aleksey Miranchuk|Россия|ПЗ|1995|Действующий|Локомотив Москва,Аталанта,Торино,Атланта Юнайтед|РПЛ
+Антон Миранчук|Anton Miranchuk|Россия|ПЗ|1995|Действующий|Локомотив Москва,Левадия,Сьон,Динамо Москва|РПЛ
+Роман Зобнин|Roman Zobnin|Россия|ПЗ|1994|Действующий|Динамо Москва,Спартак Москва|РПЛ
+Александр Соболев|Aleksandr Sobolev|Россия|НАП|1997|Действующий|Томь,Крылья Советов,Енисей,Спартак Москва,Зенит|РПЛ
+Далер Кузяев|Daler Kuzyayev|Россия|ПЗ|1993|Действующий|Карелия,Нефтехимик,Терек,Зенит,Гавр|РПЛ
+Максим Глушенков|Maksim Glushenkov|Россия|НАП|1999|Действующий|Чертаново,Спартак Москва,Крылья Советов,Химки,Локомотив Москва,Зенит|РПЛ
+Константин Тюкавин|Konstantin Tyukavin|Россия|НАП|2002|Действующий|Динамо Москва|РПЛ
+Арсен Захарян|Arsen Zakharyan|Россия|ПЗ|2003|Действующий|Динамо Москва,Реал Сосьедад|РПЛ
+Алексей Батраков|Aleksey Batrakov|Россия|ПЗ|2005|Действующий|Локомотив Москва|РПЛ
+Эдуард Сперцян|Eduard Spertsyan|Армения|ПЗ|2000|Действующий|Краснодар|РПЛ
+Джон Кордоба|Jhon Córdoba|Колумбия|НАП|1993|Действующий|Энвигадо,Чьяпас,Эспаньол,Гранада,Майнц 05,Кёльн,Герта,Краснодар|РПЛ
+Вендел|Wendel|Бразилия|ПЗ|1997|Действующий|Флуминенсе,Спортинг,Зенит|РПЛ
+Клаудиньо|Claudinho|Бразилия|ПЗ|1997|Действующий|Коринтианс,Брагантино,Зенит,Аль-Садд|РПЛ
+Малком|Malcom|Бразилия|НАП|1997|Действующий|Коринтианс,Бордо,Барселона,Зенит,Аль-Хиляль|РПЛ
+Квинси Промес|Quincy Promes|Нидерланды|НАП|1992|2010-е|Твенте,Гоу Эхед Иглз,Спартак Москва,Севилья,Аякс,Дубай Юнайтед|РПЛ
+Вагнер Лав|Vágner Love|Бразилия|НАП|1984|2000-е|Палмейрас,ЦСКА Москва,Фламенго,Шаньдун Лунэн,Монако,Аланьяспор,Бешикташ,Кайрат,Мидтьюлланн|РПЛ
+Сейду Думбия|Seydou Doumbia|Кот-д'Ивуар|НАП|1987|2010-е|Янг Бойз,ЦСКА Москва,Рома,Ньюкасл Юнайтед,Базель,Спортинг,Жирона|РПЛ
+Кэйсукэ Хонда|Keisuke Honda|Япония|ПЗ|1986|2010-е|Нагоя Грампус,ВВВ-Венло,ЦСКА Москва,Милан,Пачука,Мельбурн Виктори,Ботафого|РПЛ
+Халк|Hulk|Бразилия|НАП|1986|2010-е|Витория,Кавасаки Фронтале,Консадоле Саппоро,Токио Верди,Порту,Зенит,Шанхай СИПГ,Атлетико Минейро|РПЛ
+Данни|Danny|Португалия|ПЗ|1983|2010-е|Маритиму,Спортинг,Динамо Москва,Зенит,Славия Прага|РПЛ
+Ведран Чорлука|Vedran Ćorluka|Хорватия|ЗАЩ|1986|2010-е|Динамо Загреб,Манчестер Сити,Тоттенхэм,Байер,Локомотив Москва|РПЛ
+Дмитрий Лоськов|Dmitri Loskov|Россия|ПЗ|1974|2000-е|Ростсельмаш,Локомотив Москва,Сатурн|РПЛ
+Габриэль Батистута|Gabriel Batistuta|Аргентина|НАП|1969|1990-е|Ньюэллс Олд Бойз,Ривер Плейт,Бока Хуниорс,Фиорентина,Рома,Интер,Аль-Араби|Серия А
+Эрнан Креспо|Hernán Crespo|Аргентина|НАП|1975|2000-е|Ривер Плейт,Парма,Лацио,Интер,Челси,Милан,Дженоа|Серия А
+Хуан Себастьян Верон|Juan Sebastián Verón|Аргентина|ПЗ|1975|2000-е|Эстудиантес,Бока Хуниорс,Сампдория,Парма,Лацио,Манчестер Юнайтед,Челси,Интер|Серия А
+Диего Симеоне|Diego Simeone|Аргентина|ПЗ|1970|1990-е|Велес Сарсфилд,Пиза,Севилья,Атлетико Мадрид,Интер,Лацио,Расинг Авельянеда|Ла Лига
+Хамес Родригес|James Rodríguez|Колумбия|ПЗ|1991|2010-е|Энвигадо,Банфилд,Порту,Монако,Реал Мадрид,Бавария,Эвертон,Эр-Райян,Олимпиакос,Сан-Паулу,Райо Вальекано,Леон|Ла Лига
+Алексис Санчес|Alexis Sánchez|Чили|НАП|1988|2010-е|Кобрелоа,Коло-Коло,Ривер Плейт,Удинезе,Барселона,Арсенал,Манчестер Юнайтед,Интер,Марсель|АПЛ
+Н'Голо Канте|N'Golo Kanté|Франция|ПЗ|1991|2010-е|Булонь,Кан,Лестер Сити,Челси,Аль-Иттихад|АПЛ
+Поль Погба|Paul Pogba|Франция|ПЗ|1993|2010-е|Манчестер Юнайтед,Ювентус,Монако|Серия А
+Оливье Жиру|Olivier Giroud|Франция|НАП|1986|2010-е|Гренобль,Истр,Тур,Монпелье,Арсенал,Челси,Милан,Лос-Анджелес,Лилль|АПЛ
+Эден Азар|Eden Hazard|Бельгия|НАП|1991|2010-е|Лилль,Челси,Реал Мадрид|АПЛ
+Александр Зинченко|Oleksandr Zinchenko|Украина|ЗАЩ|1996|Действующий|Уфа,Манчестер Сити,ПСВ,Арсенал,Ноттингем Форест|АПЛ
+Абдукодир Хусанов|Abdukodir Khusanov|Узбекистан|ЗАЩ|2004|Действующий|Энергетик-БГУ,Ланс,Манчестер Сити|АПЛ
+Хаким Зиеш|Hakim Ziyech|Марокко|ПЗ|1993|2010-е|Херенвен,Твенте,Аякс,Челси,Галатасарай|Эредивизи
+Эммануэль Адебайор|Emmanuel Adebayor|Того|НАП|1984|2000-е|Мец,Монако,Арсенал,Манчестер Сити,Реал Мадрид,Тоттенхэм,Кристал Пэлас,Истанбул Башакшехир,Кайсериспор|АПЛ
+Месут Озил|Mesut Özil|Германия|ПЗ|1988|2010-е|Шальке 04,Вердер,Реал Мадрид,Арсенал,Фенербахче,Истанбул Башакшехир|Ла Лига
+Мемфис Депай|Memphis Depay|Нидерланды|НАП|1994|Действующий|ПСВ,Манчестер Юнайтед,Лион,Барселона,Атлетико Мадрид,Коринтианс|Лига 1
+`;
+
+    const STORAGE_KEY_CUSTOM = 'fl_verified_players_v6';
+    const STORAGE_KEY_ENRICHED = 'fl_wikidata_clubs_cache_v6';
+
+    let PLAYERS_DB = [];
+    let WIKIDATA_ENRICHED_CACHE = {};
+
+    function computeEra(born) {
+      if (born <= 1966) return "Легенда до 1990";
+      if (born <= 1974) return "1990-е";
+      if (born <= 1983) return "2000-е";
+      if (born <= 1992) return "2010-е";
+      return "Действующий";
+    }
+
+    function isYouthOrInvalidClub(label) {
+      if (!label) return true;
+      return /(сборная|national|u-?1[5-9]|u-?2[0-3]|до 1[5-9]|до 2[0-3]|молодёж|academy|youth|академия|резерв|reserves|castilla|кастилья|casa sports|\bii\b|\bb\b|\bб\b)/i.test(label);
+    }
+
+    function normalizeText(str) {
+      return (str || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9\s-]/gi, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    function cleanWikiTitle(title) {
+      let t = (title || '').replace(/\s*\([^)]*\)\s*/g, '').trim();
+      if (t.includes(',')) {
+        const parts = t.split(',').map(s => s.trim()).filter(Boolean);
+        if (parts.length === 2) t = `${parts[1]} ${parts[0]}`;
+      }
+      return t;
+    }
+
+    function mergeClubLists(baseClubs, wikiClubs) {
+      const result = [];
+      const seen = new Set();
+      [...(baseClubs || []), ...(wikiClubs || [])].forEach(c => {
+        const clean = (c || '').trim();
+        const key = normalizeText(clean);
+        if (clean && key && !seen.has(key) && !isYouthOrInvalidClub(clean)) {
+          seen.add(key);
+          result.push(clean);
+        }
+      });
+      return result;
+    }
+
+    function parsePlayerLine(line, idx, source = 'local') {
+      const parts = line.split('|').map(s => s.trim());
+      if (parts.length < 8) return null;
+      const [ru, en, country, pos, bornStr, era, clubsStr, league] = parts;
+      const born = parseInt(bornStr, 10) || 1990;
+      const cMeta = COUNTRY_META[country] || { flag: "🏳️", region: "Европа" };
+      const rawClubs = clubsStr.split(',').map(c => c.trim()).filter(Boolean);
+      const normKey = normalizeText(ru) + '_' + born;
+      const cachedClubs = WIKIDATA_ENRICHED_CACHE[normKey] || [];
+      const clubs = mergeClubLists(rawClubs, cachedClubs);
+      return {
+        id: `${source}_${idx}_${normKey.replace(/\s+/g, '_')}`,
+        ru,
+        en: en || ru,
+        country,
+        flag: cMeta.flag,
+        region: cMeta.region,
+        pos,
+        born,
+        era: era || computeEra(born),
+        clubs,
+        league: league || 'Мировой футбол',
+        source
+      };
+    }
+
+    function initDatabase() {
+      try {
+        WIKIDATA_ENRICHED_CACHE = JSON.parse(localStorage.getItem(STORAGE_KEY_ENRICHED) || '{}') || {};
+      } catch (e) { WIKIDATA_ENRICHED_CACHE = {}; }
+
+      const seen = new Set();
+      const list = [];
+      RAW_PLAYERS.trim().split('\n').forEach((line, i) => {
+        const p = parsePlayerLine(line, i, 'local');
+        if (p) {
+          const key = normalizeText(p.ru) + '_' + p.born;
+          if (!seen.has(key)) {
+            seen.add(key);
+            list.push(p);
+          }
+        }
+      });
+
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_CUSTOM) || '[]');
+        if (Array.isArray(saved)) {
+          saved.forEach((p, idx) => {
+            if (p && p.ru && p.country && COUNTRY_META[p.country] && p.born && Array.isArray(p.clubs) && p.clubs.length > 0) {
+              const key = normalizeText(p.ru) + '_' + p.born;
+              if (!seen.has(key)) {
+                seen.add(key);
+                const cMeta = COUNTRY_META[p.country];
+                list.push({
+                  ...p,
+                  id: p.id || `wiki_${idx}_${Date.now()}`,
+                  flag: cMeta.flag,
+                  region: cMeta.region,
+                  clubs: p.clubs.filter(c => !isYouthOrInvalidClub(c))
+                });
+              }
+            }
+          });
+        }
+      } catch (e) {}
+
+      PLAYERS_DB = list;
+      updateDbCounters();
+    }
+
+    function persistCustomPlayer(player) {
+      const key = normalizeText(player.ru) + '_' + player.born;
+      const existing = PLAYERS_DB.find(p => (normalizeText(p.ru) + '_' + p.born) === key || (player.en && normalizeText(p.en) === normalizeText(player.en) && Math.abs(p.born - player.born) <= 1));
+      if (existing) {
+        existing.clubs = mergeClubLists(existing.clubs, player.clubs);
+        WIKIDATA_ENRICHED_CACHE[normalizeText(existing.ru) + '_' + existing.born] = existing.clubs;
+        try { localStorage.setItem(STORAGE_KEY_ENRICHED, JSON.stringify(WIKIDATA_ENRICHED_CACHE)); } catch (e) {}
+        return existing;
+      }
+      PLAYERS_DB.push(player);
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY_CUSTOM) || '[]');
+        saved.push(player);
+        localStorage.setItem(STORAGE_KEY_CUSTOM, JSON.stringify(saved.slice(-1500)));
+      } catch (e) {}
+      updateDbCounters();
+      return player;
+    }
+
+    function updateDbCounters() {
+      const total = PLAYERS_DB.length;
+      ['db-count-badge', 'db-count-mobile', 'db-count-desktop', 'empty-db-count'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = total;
+      });
+    }
+
+    /**
+     * =========================================================================
+     * 3. СТРОГИЙ ПОИСК WIKIDATA И СИНХРОНИЗАЦИЯ КЛУБОВ P54
+     * =========================================================================
+     */
+    const onlineQueryCache = new Map();
+    const enrichedPlayersDone = new Set();
+
+    function inferLeagueFromClubs(clubs) {
+      const j = clubs.join(' | ').toLowerCase();
+      if (/(манчестер|арсенал|ливерпуль|челси|тоттенхэм|ньюкасл|астон вилла|вест хэм|эвертон|брайтон|фулхэм|брентфорд|кристал пэлас|борнмут|вулверхэмптон|ноттингем|лестер|сандерленд|лидс|бёрнли)/.test(j)) return 'АПЛ';
+      if (/(реал мадрид|барселона|атлетико|севилья|валенсия|вильярреал|сосьедад|бетис|атлетик|жирона|хетафе|осасуна|сельта|мальо)/.test(j)) return 'Ла Лига';
+      if (/(ювентус|милан|интер|наполи|рома|лацио|аталанта|фиорентина|болонья|торино|удинезе|сассуоло|дженоа|парма|комо)/.test(j)) return 'Серия А';
+      if (/(бавария|боруссия|байер|лейпциг|штутгарт|айнтрахт|вольфсбург|фрайбург|хоффенхайм|вердер|шальке|гамбург|майнц)/.test(j)) return 'Бундеслига';
+      if (/(псж|пари сен-жермен|монако|лион|марсель|лилль|ницца|ренн|ланс|страсбур|нант|тулуза|бордо)/.test(j)) return 'Лига 1';
+      if (/(зенит|спартак|цска|локомотив|динамо москва|краснодар|ростов|рубин|рубин|крылья|ахмат|балтика)/.test(j)) return 'РПЛ';
+      return 'Мировой футбол';
+    }
+
+    async function enrichPlayerClubsFromWikidata(player) {
+      if (!player) return player;
+      const cacheKey = normalizeText(player.ru) + '_' + player.born;
+      if (enrichedPlayersDone.has(cacheKey)) return player;
+      enrichedPlayersDone.add(cacheKey);
+
+      try {
+        const searchTerm = player.en && player.en !== player.ru ? player.en : player.ru;
+        const sUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(searchTerm)}&language=en&limit=5&format=json&origin=*`;
+        const sRes = await fetch(sUrl);
+        if (!sRes.ok) return player;
+        const sData = await sRes.json();
+        const qids = (sData.search || []).map(item => item.id).filter(Boolean);
+        if (!qids.length) return player;
+
+        const eUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qids.join('|')}&props=claims&format=json&origin=*`;
+        const eRes = await fetch(eUrl);
+        if (!eRes.ok) return player;
+        const eData = await eRes.json();
+
+        let matchedEntity = null;
+        for (const qid of qids) {
+          const ent = eData.entities?.[qid];
+          if (!ent || !ent.claims) continue;
+          const occ = (ent.claims.P106 || []).map(c => c.mainsnak?.datavalue?.value?.id);
+          if (!occ.includes('Q937857') && !occ.includes('Q628099')) continue;
+          const birthStr = ent.claims.P569?.[0]?.mainsnak?.datavalue?.value?.time;
+          const bMatch = birthStr && birthStr.match(/(\d{4})/);
+          const bYear = bMatch ? parseInt(bMatch[1], 10) : null;
+          if (bYear && Math.abs(bYear - player.born) <= 1) {
+            matchedEntity = ent;
+            break;
+          }
+        }
+
+        if (!matchedEntity || !matchedEntity.claims.P54) return player;
+
+        const clubQids = [...new Set(matchedEntity.claims.P54.map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean))].slice(-12);
+        if (!clubQids.length) return player;
+
+        const lUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${clubQids.join('|')}&props=labels&languages=ru|en&format=json&origin=*`;
+        const lRes = await fetch(lUrl);
+        if (!lRes.ok) return player;
+        const lData = await lRes.json();
+
+        const wikiClubs = [];
+        for (const cid of clubQids) {
+          const lblObj = lData.entities?.[cid]?.labels;
+          const lbl = lblObj?.ru?.value || lblObj?.en?.value || '';
+          if (!lbl || isYouthOrInvalidClub(lbl)) continue;
+          const cleanClub = lbl.replace(/\s*\(футбольный клуб[^)]*\)/gi, '').replace(/^ФК\s+/i, '').trim();
+          if (cleanClub && !isYouthOrInvalidClub(cleanClub)) wikiClubs.push(cleanClub);
+        }
+
+        if (wikiClubs.length > 0) {
+          player.clubs = mergeClubLists(player.clubs, wikiClubs);
+          WIKIDATA_ENRICHED_CACHE[cacheKey] = player.clubs;
+          try { localStorage.setItem(STORAGE_KEY_ENRICHED, JSON.stringify(WIKIDATA_ENRICHED_CACHE)); } catch (e) {}
+        }
+      } catch (e) {}
+      return player;
+    }
+
+    function searchLocalPlayers(query) {
+      const q = normalizeText(query);
+      if (!q) return [];
+      const exact = [];
+      const starts = [];
+      const includes = [];
+
+      for (const p of PLAYERS_DB) {
+        const nRu = normalizeText(p.ru);
+        const nEn = normalizeText(p.en);
+        const nClubs = normalizeText(p.clubs.join(' '));
+        const parts = nRu.split(' ').concat(nEn.split(' '));
+
+        if (nRu === q || nEn === q || parts.includes(q)) {
+          exact.push(p);
+        } else if (nRu.startsWith(q) || nEn.startsWith(q) || parts.some(w => w.startsWith(q))) {
+          starts.push(p);
+        } else if (nRu.includes(q) || nEn.includes(q) || nClubs.includes(q)) {
+          includes.push(p);
+        }
+      }
+      return [...exact, ...starts, ...includes].slice(0, 30);
+    }
+
+    async function searchStrictWikidataFootballers(query) {
+      const q = query.trim();
+      if (q.length < 3) return [];
+      const cacheKey = normalizeText(q);
+      if (onlineQueryCache.has(cacheKey)) return onlineQueryCache.get(cacheKey);
+
+      try {
+        const lang = /[а-яё]/i.test(q) ? 'ru' : 'en';
+        const searchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(q)}&language=${lang}&uselang=ru&limit=10&format=json&origin=*`;
+        const sRes = await fetch(searchUrl);
+        if (!sRes.ok) return [];
+        const sData = await sRes.json();
+        const qids = (sData.search || []).map(item => item.id).filter(Boolean);
+        if (!qids.length) return [];
+
+        const entUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${qids.join('|')}&props=labels|claims&languages=ru|en&format=json&origin=*`;
+        const eRes = await fetch(entUrl);
+        if (!eRes.ok) return [];
+        const eData = await eRes.json();
+
+        const validEntities = [];
+        const clubQidsSet = new Set();
+
+        for (const qid of qids) {
+          const ent = eData.entities?.[qid];
+          if (!ent || !ent.claims) continue;
+
+          const occupations = (ent.claims.P106 || []).map(c => c.mainsnak?.datavalue?.value?.id);
+          if (!occupations.includes('Q937857') && !occupations.includes('Q628099')) continue;
+
+          const clubIds = [...new Set((ent.claims.P54 || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean))];
+          if (clubIds.length === 0) continue;
+
+          const countryIds = (ent.claims.P27 || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean);
+          let resolvedCountry = null;
+          for (const cid of countryIds) {
+            if (WIKIDATA_COUNTRY_QID[cid]) {
+              resolvedCountry = WIKIDATA_COUNTRY_QID[cid];
+              break;
+            }
+          }
+          if (!resolvedCountry) continue;
+
+          const birthTime = ent.claims.P569?.[0]?.mainsnak?.datavalue?.value?.time;
+          const yearMatch = birthTime && birthTime.match(/(\d{4})/);
+          if (!yearMatch) continue;
+          const born = parseInt(yearMatch[1], 10);
+          if (born < 1900 || born > 2010) continue;
+
+          let pos = 'ПЗ';
+          const posIds = (ent.claims.P413 || []).map(c => c.mainsnak?.datavalue?.value?.id).filter(Boolean);
+          for (const pid of posIds) {
+            if (WIKIDATA_POS_QID[pid]) {
+              pos = WIKIDATA_POS_QID[pid];
+              break;
+            }
+          }
+
+          const ru = cleanWikiTitle(ent.labels?.ru?.value || ent.labels?.en?.value || '');
+          const en = cleanWikiTitle(ent.labels?.en?.value || ru);
+          if (!ru) continue;
+
+          const topClubIds = clubIds.slice(-10);
+          topClubIds.forEach(id => clubQidsSet.add(id));
+          validEntities.push({ qid, ru, en, country: resolvedCountry, pos, born, topClubIds });
+        }
+
+        if (validEntities.length === 0) {
+          onlineQueryCache.set(cacheKey, []);
+          return [];
+        }
+
+        const clubLabels = {};
+        const allClubIds = Array.from(clubQidsSet).slice(0, 45);
+        if (allClubIds.length > 0) {
+          const cUrl = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${allClubIds.join('|')}&props=labels&languages=ru|en&format=json&origin=*`;
+          const cRes = await fetch(cUrl);
+          if (cRes.ok) {
+            const cData = await cRes.json();
+            for (const cid of allClubIds) {
+              const lblObj = cData.entities?.[cid]?.labels;
+              const rawLbl = lblObj?.ru?.value || lblObj?.en?.value || '';
+              if (rawLbl && !isYouthOrInvalidClub(rawLbl)) {
+                const cleanClub = rawLbl.replace(/\s*\(футбольный клуб[^)]*\)/gi, '').replace(/^ФК\s+/i, '').trim();
+                if (cleanClub && !isYouthOrInvalidClub(cleanClub)) clubLabels[cid] = cleanClub;
+              }
+            }
+          }
+        }
+
+        const results = [];
+        for (const item of validEntities) {
+          const clubs = [...new Set(item.topClubIds.map(id => clubLabels[id]).filter(Boolean))];
+          if (clubs.length === 0) continue;
+
+          const duplicate = PLAYERS_DB.find(p =>
+            (normalizeText(p.ru) === normalizeText(item.ru) && Math.abs(p.born - item.born) <= 1) ||
+            (normalizeText(p.en) === normalizeText(item.en) && Math.abs(p.born - item.born) <= 1)
+          );
+          if (duplicate) {
+            duplicate.clubs = mergeClubLists(duplicate.clubs, clubs);
+            continue;
+          }
+
+          const cMeta = COUNTRY_META[item.country];
+          results.push({
+            id: `wd_${item.qid}`,
+            ru: item.ru,
+            en: item.en,
+            country: item.country,
+            flag: cMeta.flag,
+            region: cMeta.region,
+            pos: item.pos,
+            born: item.born,
+            era: computeEra(item.born),
+            clubs,
+            league: inferLeagueFromClubs(clubs),
+            source: 'wiki'
+          });
+        }
+
+        onlineQueryCache.set(cacheKey, results);
+        return results;
+      } catch (e) {
+        return [];
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 4. СОСТОЯНИЕ ИГРЫ И КОДИРОВАНИЕ ССЫЛОК / КОДОВ ВЫЗОВА
+     * =========================================================================
+     */
+    const MAX_ATTEMPTS = 10;
+    let gameState = {
+      mode: 'solo',
+      eraFilter: 'all',
+      targetPlayer: null,
+      guesses: [],
+      isOver: false,
+      hintUsed: false,
+      selectedFriendPlayer: null
+    };
+
+    function encodeChallengeToken(player) {
+      const payload = {
+        r: player.ru,
+        e: player.en,
+        c: player.country,
+        p: player.pos,
+        b: player.born,
+        a: player.era,
+        k: player.clubs.slice(0, 12),
+        l: player.league
+      };
+      const bytes = new TextEncoder().encode(JSON.stringify(payload));
+      let bin = '';
+      bytes.forEach(b => bin += String.fromCharCode(b));
+      return 'FL1:' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function decodeChallengeToken(raw) {
+      try {
+        let token = (raw || '').trim();
+        if (token.includes('?g=')) {
+          const u = new URL(token);
+          token = u.searchParams.get('g') || token;
+        }
+        if (token.startsWith('FL1:')) token = token.slice(4);
+        let b64 = token.replace(/-/g, '+').replace(/_/g, '/');
+        while (b64.length % 4) b64 += '=';
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const data = JSON.parse(new TextDecoder().decode(bytes));
+        if (!data || !data.r) return null;
+
+        const existing = PLAYERS_DB.find(p => normalizeText(p.ru) === normalizeText(data.r) && p.born === data.b);
+        if (existing) return existing;
+
+        const cMeta = COUNTRY_META[data.c] || { flag: "⚽", region: "Европа" };
+        return persistCustomPlayer({
+          id: `shared_${Date.now()}`,
+          ru: data.r,
+          en: data.e || data.r,
+          country: data.c || 'Англия',
+          flag: cMeta.flag,
+          region: cMeta.region,
+          pos: data.p || 'ПЗ',
+          born: Number(data.b) || 1995,
+          era: data.a || computeEra(Number(data.b) || 1995),
+          clubs: Array.isArray(data.k) ? data.k : ['Европа'],
+          league: data.l || 'АПЛ',
+          source: 'shared'
+        });
+      } catch (e) {
+        return null;
+      }
+    }
+
+    function showToast(msg, type = 'info') {
+      const box = document.getElementById('toast-container');
+      const el = document.createElement('div');
+      const styles = {
+        info: 'bg-slate-900 border-slate-700 text-slate-100',
+        success: 'bg-emerald-950 border-emerald-500/60 text-emerald-200',
+        warning: 'bg-amber-950 border-amber-500/60 text-amber-200',
+        error: 'bg-rose-950 border-rose-500/60 text-rose-200'
+      };
+      el.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-2xl text-xs sm:text-sm font-semibold animate-fade-up ${styles[type] || styles.info}`;
+      el.textContent = msg;
+      box.appendChild(el);
+      setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity 0.25s'; setTimeout(() => el.remove(), 250); }, 3400);
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+
+    function copyTextFromInput(inputId, toastMsg) {
+      const input = document.getElementById(inputId);
+      if (!input) return;
+      input.select();
+      input.setSelectionRange(0, 99999);
+      try {
+        document.execCommand('copy');
+        showToast(toastMsg, 'success');
+      } catch (e) {
+        if (navigator.clipboard) navigator.clipboard.writeText(input.value);
+        showToast(toastMsg, 'success');
+      }
+    }
+
+    function downloadStandaloneSite() {
+      const htmlContent = '<!DOCTYPE html>\n' + document.documentElement.outerHTML;
+      const blob = new Blob([htmlContent], { type: 'text/html;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'index.html';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      showToast('Файл index.html скачан! Загрузи его в свой репозиторий на GitHub Pages.', 'success');
+    }
+
+    /**
+     * =========================================================================
+     * 5. УПРАВЛЕНИЕ РЕЖИМАМИ И РАУНДОМ
+     * =========================================================================
+     */
+    function switchMode(mode) {
+      gameState.mode = mode;
+      const tabSolo = document.getElementById('tab-solo');
+      const tabFriend = document.getElementById('tab-friend');
+      const friendSetup = document.getElementById('friend-setup-section');
+      const gameBoard = document.getElementById('game-board-section');
+
+      if (mode === 'solo') {
+        tabSolo.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-emerald-500 text-slate-950 shadow-md';
+        tabFriend.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white';
+        friendSetup.classList.add('hidden');
+        gameBoard.classList.remove('hidden');
+        document.getElementById('solo-controls').classList.remove('hidden');
+        document.getElementById('friend-active-badge').classList.add('hidden');
+        document.getElementById('new-game-btn').classList.remove('hidden');
+        startNewSoloGame();
+      } else {
+        tabFriend.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-emerald-500 text-slate-950 shadow-md';
+        tabSolo.className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white';
+        gameBoard.classList.add('hidden');
+        friendSetup.classList.remove('hidden');
+        document.getElementById('friend-step-select').classList.remove('hidden');
+        document.getElementById('friend-step-shield').classList.add('hidden');
+      }
+    }
+
+    function setEraFilter(era) {
+      gameState.eraFilter = era;
+      document.querySelectorAll('.era-btn').forEach(btn => {
+        if (btn.dataset.era === era) {
+          btn.className = 'era-btn px-2.5 py-1.5 rounded-lg text-xs font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 transition';
+        } else {
+          btn.className = 'era-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700/70 transition';
+        }
+      });
+      startNewSoloGame();
+    }
+
+    function getFilteredSoloPool() {
+      const f = gameState.eraFilter;
+      if (f === 'all') return PLAYERS_DB;
+      if (f === 'retro') return PLAYERS_DB.filter(p => p.era === 'Легенда до 1990' || p.era === '1990-е');
+      if (f === '2000s') return PLAYERS_DB.filter(p => p.era === '2000-е');
+      if (f === 'modern') return PLAYERS_DB.filter(p => p.era === '2010-е' || p.era === 'Действующий');
+      return PLAYERS_DB;
+    }
+
+    function startNewSoloGame() {
+      const pool = getFilteredSoloPool();
+      const target = pool[Math.floor(Math.random() * pool.length)];
+      resetRound(target);
+      enrichPlayerClubsFromWikidata(target);
+    }
+
+    function resetRound(target) {
+      gameState.targetPlayer = target;
+      gameState.guesses = [];
+      gameState.isOver = false;
+      gameState.hintUsed = false;
+
+      document.getElementById('attempts-counter').textContent = '0';
+      document.getElementById('guesses-tbody').innerHTML = '';
+      document.getElementById('empty-table-state').classList.remove('hidden');
+      document.getElementById('result-banner').classList.add('hidden');
+      document.getElementById('hint-banner').classList.add('hidden');
+      document.getElementById('give-up-btn').disabled = false;
+
+      const inp = document.getElementById('guess-search-input');
+      inp.value = '';
+      inp.disabled = false;
+      document.getElementById('guess-dropdown').classList.add('hidden');
+    }
+
+    /**
+     * =========================================================================
+     * 6. РЕЖИМ «ЗАГАДАТЬ ДРУГУ»
+     * =========================================================================
+     */
+    async function selectFriendPlayer(player) {
+      const saved = persistCustomPlayer(player);
+      gameState.selectedFriendPlayer = saved;
+
+      document.getElementById('friend-search-input').value = saved.ru;
+      document.getElementById('friend-dropdown').classList.add('hidden');
+      document.getElementById('friend-clear-btn').classList.remove('hidden');
+      document.getElementById('share-package-box').classList.add('hidden');
+
+      const updatePreview = (p, syncing = false) => {
+        document.getElementById('friend-preview-flag').textContent = p.flag;
+        document.getElementById('friend-preview-name').textContent = p.ru;
+        document.getElementById('friend-preview-meta').textContent = `${p.en} • ${p.country} • ${p.pos} • ${p.born} г.р.`;
+        document.getElementById('friend-preview-clubs').textContent = 'Карьера: ' + p.clubs.join(' → ');
+        document.getElementById('friend-sync-badge').textContent = syncing ? 'Сверка P54...' : 'Выбран';
+      };
+
+      updatePreview(saved, true);
+      document.getElementById('friend-selected-preview').classList.remove('hidden');
+      document.getElementById('friend-confirm-btn').disabled = false;
+      document.getElementById('friend-share-btn').disabled = false;
+
+      const enriched = await enrichPlayerClubsFromWikidata(saved);
+      if (gameState.selectedFriendPlayer === saved) {
+        updatePreview(enriched, false);
+      }
+    }
+
+    function clearFriendSelection() {
+      gameState.selectedFriendPlayer = null;
+      document.getElementById('friend-search-input').value = '';
+      document.getElementById('friend-clear-btn').classList.add('hidden');
+      document.getElementById('friend-selected-preview').classList.add('hidden');
+      document.getElementById('share-package-box').classList.add('hidden');
+      document.getElementById('friend-confirm-btn').disabled = true;
+      document.getElementById('friend-share-btn').disabled = true;
+    }
+
+    function generateFriendSharePackage() {
+      const p = gameState.selectedFriendPlayer;
+      if (!p) return;
+      const code = encodeChallengeToken(p);
+      const baseUrl = window.location.href.split('?')[0].split('#')[0];
+      const fullUrl = `${baseUrl}?g=${encodeURIComponent(code.slice(4))}`;
+
+      document.getElementById('share-url-input').value = fullUrl;
+      document.getElementById('share-code-input').value = code;
+      document.getElementById('share-package-box').classList.remove('hidden');
+      showToast('Прямая ссылка и код вызова готовы!', 'success');
+    }
+
+    function lockFriendPlayer() {
+      if (!gameState.selectedFriendPlayer) return;
+      document.getElementById('friend-step-select').classList.add('hidden');
+      document.getElementById('friend-step-shield').classList.remove('hidden');
+    }
+
+    function backToFriendSelect() {
+      gameState.mode = 'friend';
+      document.getElementById('game-board-section').classList.add('hidden');
+      document.getElementById('friend-setup-section').classList.remove('hidden');
+      document.getElementById('friend-step-shield').classList.add('hidden');
+      document.getElementById('friend-step-select').classList.remove('hidden');
+    }
+
+    function startFriendGuessing() {
+      if (!gameState.selectedFriendPlayer) return;
+      launchChallengeRound(gameState.selectedFriendPlayer);
+    }
+
+    function launchChallengeRound(player) {
+      gameState.mode = 'friend';
+      document.getElementById('tab-friend').className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 bg-emerald-500 text-slate-950 shadow-md';
+      document.getElementById('tab-solo').className = 'px-3.5 py-2 rounded-lg text-xs sm:text-sm font-bold transition flex items-center justify-center gap-1.5 text-slate-300 hover:text-white';
+      document.getElementById('friend-setup-section').classList.add('hidden');
+      document.getElementById('game-board-section').classList.remove('hidden');
+      document.getElementById('solo-controls').classList.add('hidden');
+      document.getElementById('friend-active-badge').classList.remove('hidden');
+      document.getElementById('new-game-btn').classList.add('hidden');
+      resetRound(player);
+    }
+
+    /**
+     * =========================================================================
+     * 7. ПОПЫТКИ, СРАВНЕНИЕ И ПОДСКАЗКИ
+     * =========================================================================
+     */
+    const ERA_ORDER = ["Легенда до 1990", "1990-е", "2000-е", "2010-е", "Действующий"];
+    const POS_LINE = { "ВРТ": "GK", "ЗАЩ": "DEF", "ПЗ": "MID", "НАП": "ATT" };
+    let isSubmittingGuess = false;
+
+    function isPlayerAlreadyGuessed(player) {
+      if (!player) return false;
+      const nRu = normalizeText(player.ru);
+      const nEn = normalizeText(player.en);
+      return gameState.guesses.some(g =>
+        (normalizeText(g.ru) === nRu || (nEn && normalizeText(g.en) === nEn)) &&
+        Math.abs(g.born - player.born) <= 1
+      );
+    }
+
+    async function submitGuess(player) {
+      if (gameState.isOver || isSubmittingGuess) return;
+      const saved = persistCustomPlayer(player);
+
+      if (isPlayerAlreadyGuessed(saved)) {
+        showToast(`${saved.ru} уже проверен в этом раунде!`, 'warning');
+        document.getElementById('guess-dropdown').classList.add('hidden');
+        return;
+      }
+
+      isSubmittingGuess = true;
+      try {
+        await enrichPlayerClubsFromWikidata(saved);
+        if (isPlayerAlreadyGuessed(saved)) return;
+
+        gameState.guesses.unshift(saved);
+        document.getElementById('attempts-counter').textContent = gameState.guesses.length;
+        document.getElementById('empty-table-state').classList.add('hidden');
+        document.getElementById('guess-search-input').value = '';
+        document.getElementById('guess-dropdown').classList.add('hidden');
+
+        renderGuessRow(saved, gameState.targetPlayer);
+
+        const isWin = normalizeText(saved.ru) === normalizeText(gameState.targetPlayer.ru) && Math.abs(saved.born - gameState.targetPlayer.born) <= 1;
+        if (isWin) {
+          finishRound(true);
+        } else if (gameState.guesses.length >= MAX_ATTEMPTS) {
+          finishRound(false);
+        }
+      } finally {
+        isSubmittingGuess = false;
+      }
+    }
+
+    function renderGuessRow(guess, target) {
+      const tbody = document.getElementById('guesses-tbody');
+      const tr = document.createElement('tr');
+      tr.className = 'animate-fade-up hover:bg-slate-800/35 transition';
+
+      const countryStatus = guess.country === target.country ? 'exact' : (guess.region === target.region ? 'close' : 'miss');
+      const posStatus = guess.pos === target.pos ? 'exact' : (POS_LINE[guess.pos] === POS_LINE[target.pos] ? 'close' : 'miss');
+
+      const diffYear = target.born - guess.born;
+      const yearStatus = diffYear === 0 ? 'exact' : (Math.abs(diffYear) <= 3 ? 'close' : 'miss');
+      const yearArrow = diffYear > 0 ? '↑' : (diffYear < 0 ? '↓' : '✓');
+
+      const eraDiff = Math.abs(ERA_ORDER.indexOf(guess.era) - ERA_ORDER.indexOf(target.era));
+      const eraStatus = eraDiff === 0 ? 'exact' : (eraDiff === 1 ? 'close' : 'miss');
+
+      const targetClubNorms = new Set(target.clubs.map(c => normalizeText(c)));
+      const sharedClubs = guess.clubs.filter(c => targetClubNorms.has(normalizeText(c)));
+      const isExactPlayer = normalizeText(guess.ru) === normalizeText(target.ru);
+      const clubStatus = isExactPlayer ? 'exact' : (sharedClubs.length > 0 ? 'close' : 'miss');
+
+      const leagueStatus = guess.league === target.league ? 'exact' : 'miss';
+
+      const badgeClass = (st) => {
+        if (st === 'exact') return 'bg-emerald-500/20 border-emerald-500/55 text-emerald-200';
+        if (st === 'close') return 'bg-amber-500/20 border-amber-500/55 text-amber-200';
+        return 'bg-slate-800/85 border-slate-700/75 text-slate-300';
+      };
+
+      const clubChipsHtml = guess.clubs.map(club => {
+        const isMatch = targetClubNorms.has(normalizeText(club));
+        const chipStyle = isExactPlayer
+          ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-100 font-bold'
+          : isMatch
+            ? 'bg-amber-500/30 border-amber-400/60 text-amber-100 font-bold'
+            : 'bg-slate-900/80 border-slate-700/70 text-slate-200';
+        return `<span class="inline-block px-2 py-0.5 rounded-md border text-[11px] leading-snug whitespace-nowrap ${chipStyle}">${escapeHtml(club)}</span>`;
+      }).join('');
+
+      tr.innerHTML = `
+        <td class="py-3 px-3.5">
+          <div class="font-bold text-white text-sm leading-snug">${escapeHtml(guess.ru)}</div>
+          <div class="text-[11px] text-slate-400">${escapeHtml(guess.en)}</div>
+        </td>
+        <td class="py-2.5 px-2 text-center">
+          <div class="px-2 py-2 rounded-xl border ${badgeClass(countryStatus)} flex flex-col items-center justify-center">
+            <span class="text-lg leading-none mb-1">${guess.flag}</span>
+            <span class="text-[11px] font-bold leading-tight">${escapeHtml(guess.country)}</span>
+          </div>
+        </td>
+        <td class="py-2.5 px-2 text-center">
+          <div class="px-2 py-2.5 rounded-xl border ${badgeClass(posStatus)} font-black text-xs">${escapeHtml(guess.pos)}</div>
+        </td>
+        <td class="py-2.5 px-2 text-center">
+          <div class="px-2 py-2.5 rounded-xl border ${badgeClass(yearStatus)} font-extrabold text-xs">
+            ${guess.born} <span class="ml-0.5 font-black">${yearArrow}</span>
+          </div>
+        </td>
+        <td class="py-2.5 px-2 text-center">
+          <div class="px-2 py-2.5 rounded-xl border ${badgeClass(eraStatus)} font-bold text-[11px] leading-tight">${escapeHtml(guess.era)}</div>
+        </td>
+        <td class="py-2.5 px-2.5 min-w-[260px] max-w-[340px] whitespace-normal">
+          <div class="px-2.5 py-2 rounded-xl border ${badgeClass(clubStatus)}">
+            <div class="flex flex-wrap gap-1 items-center">${clubChipsHtml}</div>
+          </div>
+        </td>
+        <td class="py-2.5 px-2 text-center">
+          <div class="px-2 py-2.5 rounded-xl border ${badgeClass(leagueStatus)} font-bold text-[11px] leading-tight">${escapeHtml(guess.league)}</div>
+        </td>
+      `;
+      tbody.prepend(tr);
+    }
+
+    function useHint() {
+      if (gameState.isOver || !gameState.targetPlayer) return;
+      if (gameState.guesses.length < 3 && !gameState.hintUsed) {
+        showToast('Подсказка откроется после 3-й попытки!', 'warning');
+        return;
+      }
+      const t = gameState.targetPlayer;
+      gameState.hintUsed = true;
+      const hintBanner = document.getElementById('hint-banner');
+      const hintText = document.getElementById('hint-text');
+      const firstClub = t.clubs[0] || 'Европа';
+      const lastClub = t.clubs[t.clubs.length - 1] || firstClub;
+      hintText.innerHTML = `Подсказка: начинается на букву <strong class="text-white">«${escapeHtml(t.ru[0])}»</strong> (${t.ru.length} симв.), первый известный клуб — <strong class="text-white">${escapeHtml(firstClub)}</strong>, последний — <strong class="text-white">${escapeHtml(lastClub)}</strong>.`;
+      hintBanner.classList.remove('hidden');
+    }
+
+    function giveUpGame() {
+      if (gameState.isOver) return;
+      finishRound(false, true);
+    }
+
+    function finishRound(isWin, surrendered = false) {
+      gameState.isOver = true;
+      document.getElementById('guess-search-input').disabled = true;
+      document.getElementById('give-up-btn').disabled = true;
+
+      const t = gameState.targetPlayer;
+      const banner = document.getElementById('result-banner');
+      banner.classList.remove('hidden', 'bg-emerald-950/80', 'border-emerald-500/50', 'bg-rose-950/80', 'border-rose-500/50');
+
+      if (isWin) {
+        banner.classList.add('bg-emerald-950/80', 'border-emerald-500/50');
+        document.getElementById('result-emoji').textContent = '🏆';
+        document.getElementById('result-title').textContent = `Победа! Это ${t.ru} (${t.flag})`;
+        document.getElementById('result-subtitle').textContent = `Угадано за ${gameState.guesses.length} из ${MAX_ATTEMPTS} попыток • ${t.country}, ${t.pos}, ${t.born} г.р.`;
+      } else {
+        banner.classList.add('bg-rose-950/80', 'border-rose-500/50');
+        document.getElementById('result-emoji').textContent = surrendered ? '🏳' : '💔';
+        document.getElementById('result-title').textContent = surrendered ? `Вы сдались! Загаданный игрок: ${t.ru}` : `Попытки закончились! Это был ${t.ru}`;
+        document.getElementById('result-subtitle').textContent = `${t.flag} ${t.country} • ${t.pos} • ${t.born} г.р. • Эпоха: ${t.era}`;
+      }
+
+      document.getElementById('result-clubs').textContent = `Клубы в карьере: ${t.clubs.join(' → ')} (${t.league})`;
+      document.getElementById('result-primary-action').textContent = gameState.mode === 'friend' ? 'Загадать в ответ' : 'Следующий игрок';
+    }
+
+    function handleResultPrimaryAction() {
+      if (gameState.mode === 'friend') {
+        clearFriendSelection();
+        backToFriendSelect();
+      } else {
+        startNewSoloGame();
+      }
+    }
+
+    /**
+     * =========================================================================
+     * 8. АВТОДОПОЛНЕНИЕ ПОИСКА
+     * =========================================================================
+     */
+    function attachSearchAutocomplete(inputId, dropdownId, onSelect) {
+      const input = document.getElementById(inputId);
+      const dropdown = document.getElementById(dropdownId);
+      let debounceTimer = null;
+      let requestSeq = 0;
+
+      const renderItems = (localItems, onlineItems, isLoading, rawQuery) => {
+        if (!rawQuery.trim()) {
+          dropdown.classList.add('hidden');
+          return;
+        }
+        dropdown.innerHTML = '';
+
+        const all = [...localItems, ...onlineItems];
+        if (all.length === 0 && !isLoading) {
+          dropdown.innerHTML = `
+            <div class="p-3.5 text-center text-xs text-slate-400">
+              Верифицированный футболист «${escapeHtml(rawQuery)}» не найден.
+              <button type="button" onclick="openQuickAddModal('${escapeHtml(rawQuery)}')" class="ml-1.5 text-emerald-400 underline font-bold">+ Добавить вручную</button>
+            </div>
+          `;
+          dropdown.classList.remove('hidden');
+          return;
+        }
+
+        all.forEach(p => {
+          const alreadyGuessed = inputId === 'guess-search-input' && isPlayerAlreadyGuessed(p);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `w-full px-3.5 py-2.5 text-left flex items-center justify-between gap-2.5 transition ${alreadyGuessed ? 'opacity-50' : ''}`;
+          const sourceTag = p.source === 'wiki'
+            ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-500/35 text-[10px] font-bold">Wikidata ✓</span>'
+            : '';
+          const guessedTag = alreadyGuessed
+            ? '<span class="ml-1.5 px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-bold">Уже проверен</span>'
+            : '';
+          btn.innerHTML = `
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="text-xl shrink-0">${p.flag}</span>
+              <div class="min-w-0">
+                <div class="text-sm font-bold text-white truncate">${escapeHtml(p.ru)}${sourceTag}${guessedTag}</div>
+                <div class="text-[11px] text-slate-400 truncate">${escapeHtml(p.pos)} • ${p.born} г.р. • ${escapeHtml(p.clubs.join(', '))}</div>
+              </div>
+            </div>
+            <span class="text-[11px] font-semibold px-2 py-1 rounded-lg bg-slate-800 text-slate-300 shrink-0">${escapeHtml(p.league)}</span>
+          `;
+          btn.addEventListener('click', () => onSelect(p));
+          dropdown.appendChild(btn);
+        });
+
+        if (isLoading) {
+          const loader = document.createElement('div');
+          loader.className = 'px-3.5 py-2 text-[11px] text-sky-400 flex items-center gap-2';
+          loader.innerHTML = '<span class="animate-spin inline-block">⏳</span> Проверка футболистов в Wikidata API...';
+          dropdown.appendChild(loader);
+        }
+
+        dropdown.classList.remove('hidden');
+      };
+
+      input.addEventListener('input', () => {
+        const val = input.value;
+        const localResults = searchLocalPlayers(val);
+        renderItems(localResults, [], val.trim().length >= 3, val);
+
+        clearTimeout(debounceTimer);
+        if (val.trim().length >= 3) {
+          const seq = ++requestSeq;
+          debounceTimer = setTimeout(async () => {
+            const onlineResults = await searchStrictWikidataFootballers(val);
+            if (seq === requestSeq && input.value === val) {
+              renderItems(searchLocalPlayers(val), onlineResults, false, val);
+            }
+          }, 320);
+        }
+      });
+
+      input.addEventListener('focus', () => {
+        if (input.value.trim().length >= 1) {
+          renderItems(searchLocalPlayers(input.value), [], false, input.value);
+        }
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!input.contains(e.target) && !dropdown.contains(e.target)) {
+          dropdown.classList.add('hidden');
+        }
+      });
+    }
+
+    /**
+     * =========================================================================
+     * 9. МОДАЛЬНЫЕ ОКНА
+     * =========================================================================
+     */
+    function openCodeModal() {
+      document.getElementById('paste-code-textarea').value = '';
+      document.getElementById('code-modal').classList.remove('hidden');
+    }
+    function closeCodeModal() {
+      document.getElementById('code-modal').classList.add('hidden');
+    }
+    function applyChallengeCode() {
+      const raw = document.getElementById('paste-code-textarea').value;
+      const decoded = decodeChallengeToken(raw);
+      if (!decoded) {
+        showToast('Некорректный код вызова. Проверьте, что скопировали строку полностью.', 'error');
+        return;
+      }
+      closeCodeModal();
+      launchChallengeRound(decoded);
+      showToast('Вызов принят! Удачи в угадывании!', 'success');
+    }
+
+    function openQuickAddModal(prefill) {
+      document.getElementById('qa-ru').value = (prefill || '').trim();
+      document.getElementById('qa-en').value = '';
+      document.getElementById('qa-clubs').value = '';
+      document.getElementById('quick-add-modal').classList.remove('hidden');
+    }
+    function closeQuickAddModal() {
+      document.getElementById('quick-add-modal').classList.add('hidden');
+    }
+    function saveQuickAddedPlayer() {
+      const ru = document.getElementById('qa-ru').value.trim();
+      const en = document.getElementById('qa-en').value.trim() || ru;
+      const countryRaw = document.getElementById('qa-country').value.trim() || 'Англия';
+      const country = Object.keys(COUNTRY_META).find(c => normalizeText(c) === normalizeText(countryRaw)) || 'Англия';
+      const pos = document.getElementById('qa-pos').value;
+      const born = parseInt(document.getElementById('qa-born').value, 10) || 1995;
+      const clubs = document.getElementById('qa-clubs').value.split(',').map(s => s.trim()).filter(Boolean);
+      const league = document.getElementById('qa-league').value.trim() || inferLeagueFromClubs(clubs);
+
+      if (!ru || clubs.length === 0) {
+        showToast('Укажите имя футболиста и хотя бы один клуб!', 'warning');
+        return;
+      }
+
+      const cMeta = COUNTRY_META[country];
+      const newPlayer = persistCustomPlayer({
+        id: `custom_${Date.now()}`,
+        ru, en, country, flag: cMeta.flag, region: cMeta.region,
+        pos, born, era: computeEra(born), clubs, league, source: 'custom'
+      });
+
+      closeQuickAddModal();
+      showToast(`${ru} добавлен в базу!`, 'success');
+
+      if (!document.getElementById('friend-setup-section').classList.contains('hidden')) {
+        selectFriendPlayer(newPlayer);
+      } else if (!gameState.isOver) {
+        submitGuess(newPlayer);
+      }
+    }
+
+    function openDatabaseModal() {
+      document.getElementById('modal-db-total').textContent = PLAYERS_DB.length;
+      document.getElementById('database-modal').classList.remove('hidden');
+      renderDatabaseList();
+    }
+    function closeDatabaseModal() {
+      document.getElementById('database-modal').classList.add('hidden');
+    }
+    function renderDatabaseList() {
+      const q = normalizeText(document.getElementById('modal-search-input').value);
+      const era = document.getElementById('modal-era-select').value;
+      const container = document.getElementById('modal-players-list');
+
+      const filtered = PLAYERS_DB.filter(p => {
+        if (era !== 'all' && p.era !== era) return false;
+        if (!q) return true;
+        return normalizeText(`${p.ru} ${p.en} ${p.country} ${p.league} ${p.clubs.join(' ')}`).includes(q);
+      }).slice(0, 120);
+
+      container.innerHTML = filtered.map(p => `
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <div class="flex items-center gap-1.5">
+              <span>${p.flag}</span>
+              <span class="font-bold text-white text-sm truncate">${escapeHtml(p.ru)}</span>
+            </div>
+            <div class="text-[11px] text-slate-400 mt-0.5">${escapeHtml(p.pos)} • ${p.born} г.р. • ${escapeHtml(p.era)}</div>
+            <div class="text-[11px] text-slate-300 mt-1">${escapeHtml(p.clubs.join(' → '))}</div>
+          </div>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-800 text-emerald-300 shrink-0">${escapeHtml(p.league)}</span>
+        </div>
+      `).join('');
+    }
+
+    /**
+     * =========================================================================
+     * 10. ИНИЦИАЛИЗАЦИЯ ПРИ ЗАГРУЗКЕ
+     * =========================================================================
+     */
+    window.addEventListener('DOMContentLoaded', () => {
+      initDatabase();
+      attachSearchAutocomplete('guess-search-input', 'guess-dropdown', (player) => submitGuess(player));
+      attachSearchAutocomplete('friend-search-input', 'friend-dropdown', (player) => selectFriendPlayer(player));
+
+      const params = new URLSearchParams(window.location.search);
+      const sharedParam = params.get('g');
+      if (sharedParam) {
+        const sharedPlayer = decodeChallengeToken(sharedParam);
+        if (sharedPlayer) {
+          launchChallengeRound(sharedPlayer);
+          showToast('Вы перешли по ссылке-вызову друга! Угадайте футболиста.', 'success');
+          return;
+        }
+      }
+
+      startNewSoloGame();
+    });
+  </script>
+
+
+      <script>
+        (function() {
+          // The root element's background fills the whole page. As in CSS,
+          // the body's background is used when the root element has none.
+          function getPageBackgroundColor() {
+            var docStyle = window.getComputedStyle(document.documentElement);
+            var color = docStyle.backgroundColor;
+            if ((color === 'rgba(0, 0, 0, 0)' || color === 'transparent') &&
+                docStyle.backgroundImage === 'none' && document.body) {
+              color = window.getComputedStyle(document.body).backgroundColor;
+            }
+            return color || '';
+          }
+
+          var lastReportedColor = '';
+          function reportBackgroundColor() {
+            try {
+              var color = getPageBackgroundColor();
+              if (color === lastReportedColor) return;
+              lastReportedColor = color;
+              window.parent.postMessage({
+                type: 'ATARI_CODE_EMBED_BACKGROUND_COLOR',
+                backgroundColor: color
+              }, '*');
+            } catch (e) {}
+          }
+
+          // The page background usually changes through an attribute on html
+          // or body (for example a theme class), a style sheet in head, or the
+          // system color scheme.
+          if (typeof MutationObserver !== 'undefined') {
+            var observer = new MutationObserver(reportBackgroundColor);
+            observer.observe(document.documentElement, {attributes: true});
+            if (document.body) {
+              observer.observe(document.body, {attributes: true});
+            }
+            if (document.head) {
+              observer.observe(document.head, {
+                attributes: true,
+                childList: true,
+                subtree: true,
+                characterData: true
+              });
+            }
+          }
+          var colorSchemeQuery =
+              window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          if (colorSchemeQuery && colorSchemeQuery.addEventListener) {
+            colorSchemeQuery.addEventListener('change', reportBackgroundColor);
+          }
+          window.addEventListener('load', reportBackgroundColor);
+          window.addEventListener('transitionend', reportBackgroundColor);
+          window.addEventListener('animationend', reportBackgroundColor);
+          reportBackgroundColor();
+        })();
+      </script>
+    </body></html>
